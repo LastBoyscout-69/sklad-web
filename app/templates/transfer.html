@@ -1,0 +1,176 @@
+
+{% extends "base.html" %}
+
+{% block content %}
+
+<h2 class="mb-4">Перемещение товара</h2>
+
+{% if request.query_params.get('ok') %}
+<div class="alert alert-success">
+    Перемещение успешно выполнено.
+</div>
+{% endif %}
+
+<div class="card p-4" style="max-width: 720px">
+
+    <form method="post" action="/transfer">
+
+        <!-- Товар по артикулу -->
+        <div class="mb-3">
+            <label class="form-label">Товар (артикул)</label>
+
+            <input
+                class="form-control"
+                type="text"
+                id="sku"
+                name="sku"
+                list="items-list"
+                autocomplete="off"
+                required
+            >
+
+            <datalist id="items-list">
+                {% for item in items %}
+                <option
+                    value="{{ item.sku }}"
+                    data-barcode="{{ item.barcode or '' }}"
+                    data-name="{{ item.name }}"
+                >
+                {% endfor %}
+            </datalist>
+        </div>
+
+        <!-- Штрихкод -->
+        <div class="mb-3">
+            <label class="form-label">Штрихкод</label>
+
+            <input
+                class="form-control"
+                type="text"
+                id="barcode"
+                name="barcode"
+                autocomplete="off"
+            >
+        </div>
+
+        <!-- Наименование -->
+        <div class="mb-3">
+            <label class="form-label">Наименование</label>
+
+            <input
+                class="form-control"
+                type="text"
+                id="item-name"
+                readonly
+            >
+        </div>
+
+        <!-- Исходная ячейка -->
+        <div class="mb-3">
+            <label class="form-label">Откуда (ячейка)</label>
+
+            <input
+                class="form-control"
+                type="text"
+                name="from_location_code"
+                list="locations-list"
+                autocomplete="off"
+                required
+            >
+        </div>
+
+        <!-- Количество -->
+        <div class="mb-3">
+            <label class="form-label">Количество</label>
+
+            <input
+                class="form-control"
+                type="number"
+                name="quantity"
+                min="0.0001"
+                step="any"
+                required
+            >
+        </div>
+
+        <!-- Целевая ячейка -->
+        <div class="mb-3">
+            <label class="form-label">Куда (ячейка)</label>
+
+            <input
+                class="form-control"
+                type="text"
+                name="to_location_code"
+                list="locations-list"
+                autocomplete="off"
+                required
+            >
+        </div>
+
+        <!-- Список ячеек -->
+        <datalist id="locations-list">
+            {% for location in locations %}
+            <option value="{{ location.code }}">
+            {% endfor %}
+        </datalist>
+
+        <button class="btn btn-success" type="submit">
+            Выполнить перемещение
+        </button>
+
+        <a class="btn btn-outline-secondary ms-2" href="/">
+            Отмена
+        </a>
+
+    </form>
+
+</div>
+
+<script>
+    const itemOptions = Array.from(
+        document.querySelectorAll("#items-list option")
+    );
+
+    const skuInput = document.getElementById("sku");
+    const barcodeInput = document.getElementById("barcode");
+    const nameInput = document.getElementById("item-name");
+
+    // Поиск товара по артикулу.
+    function findBySku() {
+        const sku = skuInput.value.trim();
+
+        const item = itemOptions.find(
+            option => option.value === sku
+        );
+
+        if (item) {
+            barcodeInput.value = item.dataset.barcode || "";
+            nameInput.value = item.dataset.name || "";
+        } else {
+            barcodeInput.value = "";
+            nameInput.value = "";
+        }
+    }
+
+    // Поиск товара по штрихкоду.
+    function findByBarcode() {
+        const barcode = barcodeInput.value.trim();
+
+        const item = itemOptions.find(
+            option => option.dataset.barcode === barcode
+        );
+
+        if (item) {
+            skuInput.value = item.value;
+            nameInput.value = item.dataset.name || "";
+        } else {
+            skuInput.value = "";
+            nameInput.value = "";
+        }
+    }
+
+    skuInput.addEventListener("input", findBySku);
+    barcodeInput.addEventListener("input", findByBarcode);
+</script>
+
+{% endblock %}

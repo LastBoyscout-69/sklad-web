@@ -98,6 +98,8 @@
                     <th>Секция</th>
                     <th>Уровень</th>
                     <th>Полный адрес</th>
+                    <th>Смешанное хранение</th>
+                    <th>Настройка</th>
                 </tr>
             </thead>
 
@@ -108,13 +110,49 @@
                         <td>{{ "%02d"|format(address.rack_number) }}</td>
                         <td>{{ "%02d"|format(address.section_number) }}</td>
                         <td>{{ "%02d"|format(address.level_number) }}</td>
+
                         <td>
                             <strong>{{ address.code }}</strong>
+                        </td>
+
+                        <td>
+                            {% if address.allow_mixed %}
+                                <span class="badge bg-success">
+                                    Разрешено
+                                </span>
+                            {% else %}
+                                <span class="badge bg-secondary">
+                                    Запрещено
+                                </span>
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            {% if user.role == "admin" or user.can_create_locations %}
+                                <form method="post"
+                                      action="/locations/{{ address.id }}/mixed">
+
+                                    <input type="hidden"
+                                           name="allow_mixed"
+                                           value="{{ 'false' if address.allow_mixed else 'true' }}">
+
+                                    <button type="submit"
+                                            class="btn btn-sm {% if address.allow_mixed %}btn-outline-danger{% else %}btn-outline-success{% endif %}">
+                                        {% if address.allow_mixed %}
+                                            Запретить
+                                        {% else %}
+                                            Разрешить
+                                        {% endif %}
+                                    </button>
+                                </form>
+                            {% else %}
+                                <span class="text-secondary">Нет прав</span>
+                            {% endif %}
                         </td>
                     </tr>
                 {% else %}
                     <tr>
-                        <td colspan="5" class="text-center text-secondary py-4">
+                        <td colspan="7" class="text-center text-secondary py-4">
                             Ячейки не найдены
                         </td>
                     </tr>

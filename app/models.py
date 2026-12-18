@@ -100,6 +100,9 @@ class User(Base):
 
     can_manage_users: Mapped[bool] = mapped_column(default=False)
 
+# Разрешение на перемещение товаров между ячейками.
+    can_transfer: Mapped[bool] = mapped_column(default=False)
+
 
 
 # ============================================================
@@ -271,6 +274,7 @@ class Level(Base):
 # Пример адреса: 01-01-01-1
 # ============================================================
 
+
 class Location(Base):
     # Название таблицы в PostgreSQL.
     __tablename__ = "locations"
@@ -280,13 +284,19 @@ class Location(Base):
 
     # Полный адрес ячейки.
     # Например: 01-01-01-1
-    # unique=True — адрес не может повторяться.
-    # nullable=False — адрес обязателен.
     code: Mapped[str] = mapped_column(
         String(100),
         unique=True,
         nullable=False
     )
+
+    # Разрешено ли хранить в ячейке разные товары.
+    # По умолчанию смешанное хранение запрещено.
+    allow_mixed: Mapped[bool] = mapped_column(
+        default=False,
+        nullable=False
+    )
+
 
     # Идентификатор уровня, на котором находится ячейка.
     # Связывает ячейку с таблицей levels.

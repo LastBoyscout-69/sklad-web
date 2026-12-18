@@ -7,6 +7,51 @@
 {# Заголовок страницы. #}
 <h2 class="mb-4">Структура склада</h2>
 
+{% if user.role == "admin" or user.can_create_locations %}
+
+<div class="card p-3 mb-4">
+    <h5>Создать одиночную ячейку</h5>
+
+    <p class="text-secondary">
+        Создание ячейки без привязки к стеллажу, секции и уровню.
+        Например: 9999, ПОЛ-01, ВРЕМ-01.
+    </p>
+
+    <form method="post" action="/locations/single/create">
+        <div class="row g-3">
+
+            <div class="col-md-5">
+                <label class="form-label">Адрес ячейки</label>
+                <input
+                    type="text"
+                    name="code"
+                    class="form-control"
+                    maxlength="100"
+                    placeholder="Например, 9999"
+                    required
+                >
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Смешанное хранение</label>
+                <select name="allow_mixed" class="form-select">
+                    <option value="false">Запрещено</option>
+                    <option value="true">Разрешено</option>
+                </select>
+            </div>
+
+            <div class="col-md-3 d-flex align-items-end">
+                <button type="submit" class="btn btn-success w-100">
+                    Создать ячейку
+                </button>
+            </div>
+
+        </div>
+    </form>
+</div>
+
+{% endif %}
+
 
 {# ============================================================
 БЛОК 1. МАССОВОЕ СОЗДАНИЕ СТРУКТУРЫ
@@ -294,7 +339,43 @@
 
 </div>
 
+{% set single_locations = locations | selectattr("level_id", "none") | list %}
 
+<div class="card p-3 mt-4">
+    <h5 class="mb-3">Одиночные ячейки</h5>
+
+    {% if single_locations %}
+        <div class="table-responsive">
+            <table class="table table-striped table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th>Адрес</th>
+                        <th>Смешанное хранение</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for loc in single_locations %}
+                        <tr>
+                            <td><strong>{{ loc.code }}</strong></td>
+                            <td>
+                                {% if loc.allow_mixed %}
+                                    <span class="badge bg-success">Разрешено</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">Запрещено</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="text-secondary mb-0">
+            Одиночных ячеек пока нет.
+        </p>
+    {% endif %}
+</div>
 {# ============================================================
 БЛОК 4. ОБЩЕЕ КОЛИЧЕСТВО ЯЧЕЕК
 total_count передаётся из Python-маршрута.

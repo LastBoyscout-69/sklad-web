@@ -75,6 +75,11 @@
                     Расход
                 </a>
                 {% endif %}
+                {% if user.role == "admin" or user.can_transfer %}
+                <a class="btn btn-sm btn-outline-success" href="/transfer">
+                    Перемещение
+                </a>
+                {% endif %}
 
                 {% if user.role == "admin" or user.can_view_stock %}
                 <a class="btn btn-sm btn-outline-light" href="/stock">
