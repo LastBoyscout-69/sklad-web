@@ -1,0 +1,55 @@
+
+{% extends "base.html" %}
+{% block content %}
+
+<h2 class="mb-4">Панель управления</h2>
+
+<div class="row g-3 mb-4">
+{% for label,value in [('Номенклатура',counts['items']),('Ячейки',counts['locations']),('Позиции с остатком',counts['stock_lines'])] %}
+<div class="col-12 col-md-4">
+    <div class="card p-3">
+        <div class="text-secondary">{{ label }}</div>
+        <div class="display-6">{{ value }}</div>
+    </div>
+</div>
+{% endfor %}
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-12 col-md-6">
+        <a class="btn btn-success btn-lg w-100 py-3" href="/operation/in">＋ Оформить приход</a>
+    </div>
+    <div class="col-12 col-md-6">
+        <a class="btn btn-danger btn-lg w-100 py-3" href="/operation/out">− Оформить расход</a>
+    </div>
+</div>
+
+<div class="card p-3">
+    <h5>Последние позиции остатков</h5>
+    <div class="table-responsive">
+        <table class="table table-hover mb-0">
+            <thead>
+                <tr>
+                    <th>Ячейка</th>
+                    <th>SKU</th>
+                    <th>Наименование</th>
+                    <th>Количество</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for s in stock_rows %}
+                <tr>
+                    <td>{{ s.location.code }}</td>
+                    <td>{{ s.item.sku }}</td>
+                    <td>{{ s.item.name }}</td>
+                    <td>{{ s.qty }}</td>
+                </tr>
+            {% else %}
+                <tr><td colspan="4" class="text-secondary">Пока нет остатков</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% endblock %}

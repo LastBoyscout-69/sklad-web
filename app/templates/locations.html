@@ -1,0 +1,310 @@
+{# Наследуем общий шаблон сайта: меню, оформление и подключённые библиотеки. #}
+{% extends "base.html" %}
+
+{# Начало основного содержимого страницы. #}
+{% block content %}
+
+{# Заголовок страницы. #}
+<h2 class="mb-4">Структура склада</h2>
+
+
+{# ============================================================
+БЛОК 1. МАССОВОЕ СОЗДАНИЕ СТРУКТУРЫ
+Позволяет одновременно создать стеллажи, секции,
+уровни и ячейки по заданным параметрам.
+============================================================ #}
+
+{% if user.role == "admin" or user.can_create_locations %}
+
+<div class="card p-3 mb-4">
+
+    {# Название блока. #}
+    <h5>Массовое создание структуры</h5>
+
+    {# Пояснение пользователю о работе генератора. #}
+    <p class="text-secondary">
+        Генератор добавит недостающие стеллажи, секции,
+        уровни и ячейки. Существующие адреса сохранятся.
+    </p>
+
+    {#
+    Форма отправляет данные методом POST
+    на серверный маршрут /locations/generate-structure.
+    Именно этот маршрут выполняет создание структуры в базе данных.
+    #}
+    <form method="post" action="/locations/generate-structure">
+
+        <div class="row g-3">
+
+            {# Количество стеллажей, которые нужно создать. #}
+            <div class="col-md-3">
+                <label class="form-label">Количество стеллажей</label>
+
+                <input type="number" name="racks_count" class="form-control" min="1" value="10" required>
+            </div>
+
+            {# Количество секций в каждом стеллаже. #}
+            <div class="col-md-3">
+                <label class="form-label">Секций в стеллаже</label>
+
+                <input type="number" name="sections_count" class="form-control" min="1" value="10" required>
+            </div>
+
+            {# Количество уровней в каждой секции. #}
+            <div class="col-md-3">
+                <label class="form-label">Уровней в секции</label>
+
+                <input type="number" name="levels_count" class="form-control" min="1" value="4" required>
+            </div>
+
+            {# Количество ячеек на каждом уровне. #}
+            <div class="col-md-3">
+                <label class="form-label">Ячеек на уровне</label>
+
+                <input type="number" name="cells_count" class="form-control" min="1" value="4" required>
+            </div>
+
+        </div>
+
+        {#
+        Кнопка запуска массового создания.
+        confirm показывает дополнительное окно подтверждения,
+        чтобы пользователь случайно не запустил генерацию.
+        #}
+        <button class="btn btn-primary mt-3"
+            onclick="return confirm('Дополнить структуру склада по указанным параметрам?')">
+            Создать структуру
+        </button>
+
+    </form>
+</div>
+
+
+{# ============================================================
+БЛОК 2. ДОБАВЛЕНИЕ ОТДЕЛЬНОГО СТЕЛЛАЖА
+Позволяет создать один стеллаж и сразу указать,
+сколько секций должно в нём находиться.
+============================================================ #}
+
+<div class="card p-3 mb-4">
+
+    <h5>Добавить стеллаж</h5>
+
+    {# Отправляем данные на серверный маршрут /racks/create. #}
+    <form method="post" action="/racks/create" class="row g-3">
+
+        {# Номер нового стеллажа. #}
+        <div class="col-md-4">
+            <label class="form-label">Номер стеллажа</label>
+
+            <input type="number" name="number" class="form-control" min="1" required>
+        </div>
+
+        {# Количество секций, которые будут созданы в стеллаже. #}
+        <div class="col-md-4">
+            <label class="form-label">Количество секций</label>
+
+            <input type="number" name="sections_count" class="form-control" min="1" value="10" required>
+        </div>
+
+        {# Кнопка отправки формы. #}
+        <div class="col-md-4 d-flex align-items-end">
+            <button class="btn btn-success w-100">
+                Создать стеллаж
+            </button>
+        </div>
+
+    </form>
+</div>
+
+{% endif %}
+
+
+{# ============================================================
+БЛОК 3. ОТОБРАЖЕНИЕ СТЕЛЛАЖЕЙ И ИХ СТРУКТУРЫ
+Показывает созданные стеллажи, секции, уровни и ячейки.
+Здесь также находятся формы добавления уровней и ячеек.
+============================================================ #}
+
+<div class="card p-3">
+
+    <h5 class="mb-3">Стеллажи и ячейки</h5>
+
+    {#
+    Цикл проходит по всем стеллажам,
+    полученным из базы данных.
+    rack — текущий стеллаж в цикле.
+    #}
+    {% for rack in racks %}
+
+    <div class="border rounded p-3 mb-3">
+
+        {#
+        Вывод номера стеллажа.
+        Формат %02d означает минимум две цифры:
+        1 превращается в 01, 2 — в 02.
+        #}
+        <h5>Стеллаж {{ "%02d"|format(rack.number) }}</h5>
+
+        {#
+        Вложенный цикл выводит только те секции,
+        которые принадлежат текущему стеллажу.
+        Связь проверяется по rack_id.
+        #}
+        {% for section in sections if section.rack_id == rack.id %}
+
+        <div class="border rounded p-3 mt-3">
+
+            {# Номер секции с отображением двух цифр. #}
+            <h6>Секция {{ "%02d"|format(section.number) }}</h6>
+
+
+            {# ==================================================
+            БЛОК 3.1. СОЗДАНИЕ УРОВНЕЙ
+            Позволяет добавить необходимое количество
+            уровней в выбранную секцию.
+            ================================================== #}
+
+            {#
+            В URL передаётся ID конкретной секции.
+            Серверный маршрут:
+            /sections/{section.id}/levels/create
+            #}
+            {% if user.role == "admin" or user.can_create_locations %}
+            <form method="post" action="/sections/{{ section.id }}/levels/create" class="row g-2 mb-3">
+
+                {# Количество уровней для создания. #}
+                <div class="col-md-5">
+                    <input type="number" name="levels_count" class="form-control" min="1"
+                        placeholder="Количество уровней" required>
+                </div>
+
+                {# Отправка формы создания уровней. #}
+                <div class="col-md-4">
+                    <button class="btn btn-outline-primary">
+                        Создать уровни
+                    </button>
+                </div>
+
+            </form>
+
+            {% endif %}
+
+
+            {#
+            Цикл выводит уровни только текущей секции.
+            Проверка section_id связывает уровень с секцией.
+            #}
+            {% for level in levels if level.section_id == section.id %}
+
+            <div class="bg-light rounded p-2 mb-2">
+
+                {#
+                Заголовок уровня и список его ячеек.
+                Используется flex-разметка:
+                слева номер уровня, справа адреса ячеек.
+                #}
+                <div class="d-flex justify-content-between align-items-center">
+
+                    {# Номер уровня в формате из двух цифр. #}
+                    <strong>
+                        Уровень {{ "%02d"|format(level.number) }}
+                    </strong>
+
+                    {#
+                    Выводим адреса всех ячеек,
+                    у которых level_id равен ID текущего уровня.
+                    #}
+                    <span class="text-secondary">
+
+                        {# Перебираем ячейки текущего уровня. #}
+                        {% for loc in locations if loc.level_id == level.id %}
+
+                        {# Выводим адрес ячейки. #}
+                        {{ loc.code }}
+
+                        {#
+                        Между адресами ставим запятую,
+                        но после последнего адреса её нет.
+                        #}
+                        {% if not loop.last %}, {% endif %}
+
+                        {# Если ячеек нет, показываем сообщение. #}
+                        {% else %}
+                        Ячеек пока нет
+
+                        {% endfor %}
+
+                    </span>
+                </div>
+
+
+                {# ==================================================
+                БЛОК 3.2. СОЗДАНИЕ ЯЧЕЕК
+                Добавляет указанное количество ячеек
+                на выбранный уровень.
+                ================================================== #}
+
+                {#
+                В URL передаётся ID уровня.
+                Серверный маршрут:
+                /levels/{level.id}/locations/create
+                #}
+                {% if user.role == "admin" or user.can_create_locations %}
+                <form method="post" action="/levels/{{ level.id }}/locations/create" class="row g-2 mt-2">
+
+                    {# Количество ячеек для создания. #}
+                    <div class="col-md-5">
+                        <input type="number" name="cells_count" class="form-control" min="1"
+                            placeholder="Количество ячеек" required>
+                    </div>
+
+                    {# Кнопка создания ячеек. #}
+                    <div class="col-md-4">
+                        <button class="btn btn-sm btn-outline-success">
+                            Создать ячейки
+                        </button>
+                    </div>
+
+                </form>
+                {% endif %}
+
+            </div>
+
+            {# Конец цикла уровней. #}
+            {% endfor %}
+
+        </div>
+
+        {# Конец цикла секций. #}
+        {% endfor %}
+
+    </div>
+
+    {#
+    Этот блок выполняется, если цикл racks не нашёл
+    ни одного стеллажа.
+    #}
+    {% else %}
+
+    <p class="text-secondary">Стеллажи пока не созданы.</p>
+
+    {# Конец цикла стеллажей. #}
+    {% endfor %}
+
+</div>
+
+
+{# ============================================================
+БЛОК 4. ОБЩЕЕ КОЛИЧЕСТВО ЯЧЕЕК
+total_count передаётся из Python-маршрута.
+Показывает общее число созданных ячеек.
+============================================================ #}
+
+<div class="mt-3 text-secondary">
+    Всего создано ячеек: {{ total_count }}
+</div>
+
+
+{# Завершение основного содержимого страницы. #}
+{% endblock %}

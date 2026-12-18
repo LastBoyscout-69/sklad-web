@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2 class="mb-4">Импорт / Экспорт</h2>
+
+{% if result %}
+<div class="alert alert-info" style="white-space: pre-line;">
+    {{ result }}
+</div>
+{% endif %}
+
+<div class="row g-4">
+
+    <!-- Импорт номенклатуры -->
+    {% if user.role == "admin" or user.can_import_items %}
+    <div class="col-12 col-lg-4">
+        <div class="card p-3 h-100">
+            <h5>1. Импорт номенклатуры</h5>
+            <p class="text-secondary">
+                Загрузка артикулов и наименований товаров из Excel.
+            </p>
+
+            <form method="post" action="/import/items" enctype="multipart/form-data">
+                <input type="file" name="file" class="form-control mb-3" accept=".xlsx" required>
+                <button class="btn btn-primary w-100" type="submit">
+                    Загрузить номенклатуру
+                </button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Импорт структуры ячеек -->
+    {% if user.role == "admin" or user.can_import_locations %}
+    <div class="col-12 col-lg-4">
+        <div class="card p-3 h-100">
+            <h5>2. Импорт структуры ячеек</h5>
+            <p class="text-secondary">
+                Загрузка стеллажей, секций, уровней и ячеек.
+            </p>
+
+            <form method="post" action="/import/locations" enctype="multipart/form-data">
+                <input type="file" name="file" class="form-control mb-3" accept=".xlsx" required>
+                <button class="btn btn-primary w-100" type="submit">
+                    Загрузить структуру
+                </button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Импорт остатков: только для администратора -->
+    {% if user.role == "admin" %}
+    <div class="col-12 col-lg-4">
+        <div class="card p-3 h-100">
+            <h5>3. Импорт остатков</h5>
+            <p class="text-secondary">
+                Загрузка количества товаров по складским ячейкам.
+            </p>
+
+            <form method="post" action="/import/stock" enctype="multipart/form-data">
+                <input type="file" name="file" class="form-control mb-3" accept=".xlsx" required>
+                <button class="btn btn-primary w-100" type="submit">
+                    Загрузить остатки
+                </button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+</div>
+
+{% endblock %}

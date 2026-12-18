@@ -1,0 +1,179 @@
+
+{% extends "base.html" %}
+{% block content %}
+
+<h2 class="mb-4">Адреса складских ячеек</h2>
+
+{# Фильтры и поиск #}
+<div class="card p-3 mb-4">
+    <form method="get" action="/addresses" class="row g-3">
+
+        {# Стеллаж #}
+        <div class="col-md-3">
+            <label class="form-label">Стеллаж</label>
+            <select name="rack_id" class="form-select" id="rackFilter">
+                <option value="">Все стеллажи</option>
+                {% for rack in racks %}
+                    <option value="{{ rack.id }}"
+                        {% if rack_id == rack.id %}selected{% endif %}>
+                        Стеллаж {{ "%02d"|format(rack.number) }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        {# Секция #}
+        <div class="col-md-3">
+            <label class="form-label">Секция</label>
+            <select name="section_id" class="form-select" id="sectionFilter">
+                <option value="">Все секции</option>
+                {% for section in sections %}
+                    <option value="{{ section.id }}"
+                            data-rack="{{ section.rack_id }}"
+                        {% if section_id == section.id %}selected{% endif %}>
+                        Стеллаж {{ "%02d"|format(section.rack.number) }}
+                        — Секция {{ "%02d"|format(section.number) }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        {# Уровень #}
+        <div class="col-md-3">
+            <label class="form-label">Уровень</label>
+            <select name="level_id" class="form-select" id="levelFilter">
+                <option value="">Все уровни</option>
+                {% for level in levels %}
+                    <option value="{{ level.id }}"
+                            data-section="{{ level.section_id }}"
+                            data-rack="{{ level.section.rack_id }}"
+                        {% if level_id == level.id %}selected{% endif %}>
+                        Стеллаж {{ "%02d"|format(level.section.rack.number) }}
+                        — Секция {{ "%02d"|format(level.section.number) }}
+                        — Уровень {{ "%02d"|format(level.number) }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        {# Поиск по адресу #}
+        <div class="col-md-3">
+            <label class="form-label">Поиск по адресу</label>
+            <input type="text"
+                   name="q"
+                   class="form-control"
+                   value="{{ q }}"
+                   placeholder="Например, 01-01-01-1">
+        </div>
+
+        {# Кнопки #}
+        <div class="col-12">
+            <button type="submit" class="btn btn-primary">
+                Найти
+            </button>
+            <a href="/addresses" class="btn btn-outline-secondary">
+                Сбросить
+            </a>
+        </div>
+
+    </form>
+</div>
+
+{# Таблица адресов #}
+<div class="card p-3">
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 class="mb-0">Список ячеек</h5>
+        <span class="text-secondary">
+            Найдено: {{ addresses|length }}
+        </span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>№</th>
+                    <th>Стеллаж</th>
+                    <th>Секция</th>
+                    <th>Уровень</th>
+                    <th>Полный адрес</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for address in addresses %}
+                    <tr>
+                        <td>{{ loop.index }}</td>
+                        <td>{{ "%02d"|format(address.rack_number) }}</td>
+                        <td>{{ "%02d"|format(address.section_number) }}</td>
+                        <td>{{ "%02d"|format(address.level_number) }}</td>
+                        <td>
+                            <strong>{{ address.code }}</strong>
+                        </td>
+                    </tr>
+                {% else %}
+                    <tr>
+                        <td colspan="5" class="text-center text-secondary py-4">
+                            Ячейки не найдены
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{# Зависимость фильтров друг от друга #}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+
+    const rackFilter = document.getElementById("rackFilter");
+    const sectionFilter = document.getElementById("sectionFilter");
+    const levelFilter = document.getElementById("levelFilter");
+
+    function updateSections() {
+        const rackId = rackFilter.value;
+
+        Array.from(sectionFilter.options).forEach(option => {
+            if (!option.value) return;
+
+            option.hidden = rackId !== "" && option.dataset.rack !== rackId;
+        });
+
+        if (sectionFilter.selectedOptions[0]?.hidden) {
+            sectionFilter.value = "";
+        }
+
+        updateLevels();
+    }
+
+    function updateLevels() {
+        const rackId = rackFilter.value;
+        const sectionId = sectionFilter.value;
+
+        Array.from(levelFilter.options).forEach(option => {
+            if (!option.value) return;
+
+            const wrongRack = rackId !== "" &&
+                              option.dataset.rack !== rackId;
+
+            const wrongSection = sectionId !== "" &&
+                                 option.dataset.section !== sectionId;
+
+            option.hidden = wrongRack || wrongSection;
+        });
+
+        if (levelFilter.selectedOptions[0]?.hidden) {
+            levelFilter.value = "";
+        }
+    }
+
+    rackFilter.addEventListener("change", updateSections);
+    sectionFilter.addEventListener("change", updateLevels);
+
+    updateSections();
+});
+</script>
+
+{% endblock %}

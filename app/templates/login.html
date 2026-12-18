@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block content %}
+<div class="row justify-content-center mt-5"><div class="col-12 col-md-5 col-lg-4"><div class="card p-4">
+<h3 class="mb-3">Вход в систему</h3>{% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+<form method="post" action="/login"><label class="form-label">Логин</label><input class="form-control mb-3" name="username" required autofocus>
+<label class="form-label">Пароль</label><input class="form-control mb-3" type="password" name="password" required>
+<button class="btn btn-primary w-100">Войти</button></form></div></div></div>{% endblock %}

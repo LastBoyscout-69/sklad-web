@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2>Номенклатура</h2>
+    <span class="text-secondary">Всего товаров: {{ items|length }}</span>
+</div>
+
+<!-- Форма добавления товара -->
+<div class="card p-3 mb-4">
+    <h5 class="mb-3">Добавить товар</h5>
+
+    <form method="post" action="/items">
+        <div class="row g-3">
+
+            <div class="col-12 col-md-3">
+                <label class="form-label">Артикул (SKU)</label>
+                <input class="form-control" name="sku" required maxlength="100">
+            </div>
+
+            <div class="col-12 col-md-4">
+                <label class="form-label">Наименование</label>
+                <input class="form-control" name="name" required maxlength="300">
+            </div>
+
+            <div class="col-12 col-md-3">
+                <label class="form-label">Штрихкод</label>
+                <input class="form-control" name="barcode" maxlength="100">
+            </div>
+
+            <div class="col-12 col-md-2 d-flex align-items-end">
+                <button class="btn btn-success w-100" type="submit">
+                    Добавить
+                </button>
+            </div>
+
+        </div>
+    </form>
+</div>
+
+<!-- Список номенклатуры и поиск -->
+<div class="card p-3">
+
+    <form method="get" action="/items" class="row g-2 mb-3">
+        <div class="col">
+            <input class="form-control" name="q" value="{{ q }}" placeholder="Поиск по артикулу или названию">
+        </div>
+
+        <div class="col-auto">
+            <button class="btn btn-primary" type="submit">Найти</button>
+        </div>
+
+        <div class="col-auto">
+            <a href="/items" class="btn btn-outline-secondary">Сбросить</a>
+        </div>
+    </form>
+
+    <!-- Таблица товаров -->
+    <div class="table-responsive">
+        <table class="table table-hover mb-0">
+
+            <thead>
+                <tr>
+                    <th>№</th>
+                    <th>Артикул</th>
+                    <th>Наименование</th>
+                    <th>Штрихкод</th>
+                    <th>Действие</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for item in items %}
+                <tr>
+                    <td>{{ loop.index }}</td>
+                    <td>{{ item.sku }}</td>
+                    <td>{{ item.name }}</td>
+                    <td>{{ item.barcode or "—" }}</td>
+
+                    <td>
+                        <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="modal"
+                            data-bs-target="#editItem{{ item.id }}">
+                            Изменить
+                        </button>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="5" class="text-secondary">
+                        Номенклатура пока пуста
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+
+        </table>
+    </div>
+</div>
+
+<!-- Окна редактирования товаров -->
+{% for item in items %}
+<div class="modal fade" id="editItem{{ item.id }}" tabindex="-1" aria-hidden="true">
+
+    <div class="modal-dialog">
+        <div class="modal-content">
+
+            <form method="post" action="/items/{{ item.id }}/edit">
+
+                <div class="modal-header">
+                    <h5 class="modal-title">Редактирование товара</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть">
+                    </button>
+                </div>
+
+                <div class="modal-body">
+
+                    <div class="mb-3">
+                        <label class="form-label">Артикул (SKU)</label>
+                        <input class="form-control" name="sku" value="{{ item.sku }}" required maxlength="100">
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Наименование</label>
+                        <input class="form-control" name="name" value="{{ item.name }}" required maxlength="300">
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Штрихкод</label>
+                        <input class="form-control" name="barcode" value="{{ item.barcode or '' }}" maxlength="100">
+                    </div>
+
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                        Отмена
+                    </button>
+
+                    <button type="submit" class="btn btn-primary">
+                        Сохранить
+                    </button>
+                </div>
+
+            </form>
+
+        </div>
+    </div>
+</div>
+{% endfor %}
+
+{% endblock %}

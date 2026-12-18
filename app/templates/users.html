@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2 class="mb-4">Управление пользователями</h2>
+
+<!-- Создание пользователя -->
+<div class="card p-3 mb-4">
+    <h5 class="mb-3">Создать пользователя</h5>
+
+    <form method="post" action="/users/create">
+        <div class="row g-3">
+            <div class="col-md-4">
+                <label class="form-label">Логин</label>
+                <input type="text" name="username" class="form-control" maxlength="80" required>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Пароль</label>
+                <input type="password" name="password" class="form-control" minlength="4" required>
+            </div>
+
+            <div class="col-md-4 d-flex align-items-end">
+                <button type="submit" class="btn btn-primary">
+                    Создать пользователя
+                </button>
+            </div>
+        </div>
+    </form>
+</div>
+
+<!-- Список пользователей и настройка разрешений -->
+<h5 class="mb-3">Пользователи и их разрешения</h5>
+
+{% for item in users %}
+<div class="card p-3 mb-4">
+
+    <form method="post" action="/users/{{ item.id }}/update">
+
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <div>
+                <h5 class="mb-1">{{ item.username }}</h5>
+                <small class="text-muted">
+                    ID: {{ item.id }} | Роль: {{ item.role }}
+                </small>
+            </div>
+
+            <div>
+                <label class="form-check-label">
+                    <input type="checkbox" class="form-check-input" name="is_active" {% if item.is_active %}checked{%
+                        endif %}>
+                    Активен
+                </label>
+            </div>
+        </div>
+
+        <hr>
+
+        <div class="row g-3">
+
+            <div class="col-md-6">
+                <h6>Номенклатура</h6>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_view_items" {% if item.can_view_items
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Просмотр номенклатуры</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_add_items" {% if item.can_add_items
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Добавление номенклатуры</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_edit_items" {% if item.can_edit_items
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Редактирование номенклатуры</label>
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <h6>Структура склада и адреса</h6>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_view_structure" {% if
+                        item.can_view_structure %}checked{% endif %}>
+                    <label class="form-check-label">Просмотр структуры склада</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_create_locations" {% if
+                        item.can_create_locations %}checked{% endif %}>
+                    <label class="form-check-label">Создание ячеек</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_view_addresses" {% if
+                        item.can_view_addresses %}checked{% endif %}>
+                    <label class="form-check-label">Просмотр адресов</label>
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <h6>Складские операции</h6>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_view_stock" {% if item.can_view_stock
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Просмотр остатков</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_receive" {% if item.can_receive
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Приход товаров</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_ship" {% if item.can_ship %}checked{%
+                        endif %}>
+                    <label class="form-check-label">Расход товаров</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_view_history" {% if item.can_view_history
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Просмотр истории</label>
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <h6>Импорт и пользователи</h6>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_import_items" {% if item.can_import_items
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Импорт номенклатуры</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_import_locations" {% if
+                        item.can_import_locations %}checked{% endif %}>
+                    <label class="form-check-label">Импорт структуры ячеек</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_import_stock" {% if item.can_import_stock
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Импорт остатков</label>
+                </div>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="can_manage_users" {% if item.can_manage_users
+                        %}checked{% endif %}>
+                    <label class="form-check-label">Управление пользователями</label>
+                </div>
+            </div>
+
+        </div>
+
+        <hr>
+
+        <button type="submit" class="btn btn-success">
+            Сохранить разрешения
+        </button>
+
+    </form>
+</div>
+{% endfor %}
+
+{% endblock %}

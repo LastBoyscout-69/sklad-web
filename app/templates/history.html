@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<h2 class="mb-3">История движений</h2>
+
+<div class="mb-3 d-flex gap-2">
+    <a class="btn btn-outline-primary" href="/history">Все</a>
+    <a class="btn btn-outline-success" href="/history?kind=in">Приходы</a>
+    <a class="btn btn-outline-danger" href="/history?kind=out">Расходы</a>
+</div>
+
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover">
+
+            <thead>
+                <tr>
+                    <th>Дата и время</th>
+                    <th>Операция</th>
+                    <th>Откуда</th>
+                    <th>Куда</th>
+                    <th>SKU</th>
+                    <th>Наименование</th>
+                    <th>Количество</th>
+                    <th>Пользователь</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for m in rows %}
+                <tr>
+                    <td>{{ m.created_at.strftime('%d.%m.%Y %H:%M:%S') }}</td>
+
+                    <td>
+                        {% if m.kind in ['in', 'приход'] %}
+                        <span class="badge text-bg-success">Приход</span>
+                        {% elif m.kind == 'out' %}
+                        <span class="badge text-bg-danger">Расход</span>
+                        {% elif m.kind == 'transfer' %}
+                        <span class="badge text-bg-primary">Перемещение</span>
+                        {% else %}
+                        {{ m.kind }}
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {% if m.from_location %}
+                        {{ m.from_location.code }}
+                        {% elif m.kind == 'out' %}
+                        {{ m.location.code }}
+                        {% else %}
+                        —
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {% if m.to_location %}
+                        {{ m.to_location.code }}
+                        {% elif m.kind in ['in', 'приход'] %}
+                        {{ m.location.code }}
+                        {% else %}
+                        —
+                        {% endif %}
+                    </td>
+
+                    <td>{{ m.item.sku }}</td>
+                    <td>{{ m.item.name }}</td>
+                    <td>{{ m.qty }}</td>
+                    <td>{{ m.user.username if m.user else '—' }}</td>
+                </tr>
+
+                {% else %}
+                <tr>
+                    <td colspan="8">Операций пока нет</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+
+        </table>
+    </div>
+</div>
+
+{% endblock %}

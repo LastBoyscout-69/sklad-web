@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block content %}
+<h2 class="mb-4">{% if kind == 'in' %}Приход товара{% else %}Расход товара{% endif %}</h2>
+{% if request.query_params.get('ok') %}<div class="alert alert-success">Операция успешно записана.</div>{% endif %}
+<div class="card p-4" style="max-width:720px"><form method="post">
+<div class="mb-3"><label class="form-label">Ячейка</label><input class="form-control" name="location_code" list="locations" required autocomplete="off"><datalist id="locations">{% for l in locations %}<option value="{{ l.code }}">{% endfor %}</datalist></div>
+<div class="mb-3"><label class="form-label">SKU (артикул)</label><input class="form-control" name="sku" required></div>
+<div class="mb-3"><label class="form-label">Наименование</label><input class="form-control" name="name"></div>
+<div class="mb-3"><label class="form-label">Количество</label><input class="form-control" name="quantity" type="number" min="0.0001" step="any" required></div>
+<button class="btn {% if kind == 'in' %}btn-success{% else %}btn-danger{% endif %}">Провести операцию</button>
+<a class="btn btn-outline-secondary ms-2" href="/">Отмена</a></form></div>{% endblock %}

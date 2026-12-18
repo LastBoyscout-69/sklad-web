@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block content %}
+<h2 class="mb-3">Остатки</h2><form class="row g-2 mb-3"><div class="col-12 col-md-5"><input class="form-control" name="q" value="{{ q }}" placeholder="Поиск по SKU, названию или ячейке"></div><div class="col-auto"><button class="btn btn-primary">Найти</button><a class="btn btn-outline-secondary" href="/stock">Сбросить</a></div></form>
+<div class="card p-3"><div class="table-responsive"><table class="table table-hover"><thead><tr><th>Ячейка</th><th>SKU</th><th>Наименование</th><th>Количество</th></tr></thead><tbody>
+{% for s in rows %}<tr><td>{{ s.location.code }}</td><td>{{ s.item.sku }}</td><td>{{ s.item.name }}</td><td>{{ s.qty }}</td></tr>{% else %}<tr><td colspan="4" class="text-secondary">Ничего не найдено</td></tr>{% endfor %}
+</tbody></table></div></div>{% endblock %}
