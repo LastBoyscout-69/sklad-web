@@ -2,54 +2,173 @@
 {% extends "base.html" %}
 {% block content %}
 
-<h2 class="mb-4">Панель управления</h2>
+<style>
+    .dashboard-header {
+        margin-bottom: 28px;
+    }
 
+    .dashboard-header h2 {
+        font-weight: 700;
+        margin-bottom: 6px;
+    }
+
+    .dashboard-subtitle {
+        color: #6c757d;
+        font-size: 14px;
+    }
+
+    .dashboard-stat {
+        background: #fff;
+        border: 1px solid #e9ecef;
+        border-radius: 12px;
+        padding: 22px;
+        height: 100%;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    }
+
+    .dashboard-stat-label {
+        color: #6c757d;
+        font-size: 14px;
+        margin-bottom: 10px;
+    }
+
+    .dashboard-stat-value {
+        font-size: 32px;
+        font-weight: 700;
+        line-height: 1.2;
+        color: #212529;
+    }
+
+    .dashboard-actions a {
+        border-radius: 10px;
+        font-weight: 600;
+        transition: 0.2s;
+    }
+
+    .dashboard-actions a:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+    }
+
+    .dashboard-table-card {
+        background: #fff;
+        border: 1px solid #e9ecef;
+        border-radius: 12px;
+        padding: 22px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    }
+
+    .dashboard-table-card h5 {
+        font-weight: 700;
+        margin-bottom: 18px;
+    }
+
+    .dashboard-table th {
+        color: #6c757d;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .dashboard-table td {
+        vertical-align: middle;
+    }
+</style>
+
+<div class="dashboard-header">
+    <h2>Панель управления</h2>
+    <div class="dashboard-subtitle">
+        Основная информация о состоянии склада
+    </div>
+</div>
+
+<!-- Основные показатели -->
 <div class="row g-3 mb-4">
-{% for label,value in [('Номенклатура',counts['items']),('Ячейки',counts['locations']),('Позиции с остатком',counts['stock_lines'])] %}
-<div class="col-12 col-md-4">
-    <div class="card p-3">
-        <div class="text-secondary">{{ label }}</div>
-        <div class="display-6">{{ value }}</div>
+
+    {% for label,value in [('Номенклатура',counts['items']),('Ячейки',counts['locations']),('Позиции с остатком',counts['stock_lines'])] %}
+
+    <div class="col-12 col-md-4">
+        <div class="dashboard-stat">
+            <div class="dashboard-stat-label">{{ label }}</div>
+            <div class="dashboard-stat-value">{{ value }}</div>
+        </div>
     </div>
-</div>
-{% endfor %}
+
+    {% endfor %}
+
 </div>
 
-<div class="row g-3 mb-4">
+<!-- Быстрые операции -->
+<div class="dashboard-actions row g-3 mb-4">
+
     <div class="col-12 col-md-6">
-        <a class="btn btn-success btn-lg w-100 py-3" href="/operation/in">＋ Оформить приход</a>
+        <a class="btn btn-success btn-lg w-100 py-3"
+           href="/operation/in">
+            ＋ Оформить приход
+        </a>
     </div>
+
     <div class="col-12 col-md-6">
-        <a class="btn btn-danger btn-lg w-100 py-3" href="/operation/out">− Оформить расход</a>
+        <a class="btn btn-danger btn-lg w-100 py-3"
+           href="/operation/out">
+            − Оформить расход
+        </a>
     </div>
+
 </div>
 
-<div class="card p-3">
-    <h5>Последние позиции остатков</h5>
+<!-- Последние остатки -->
+<div class="dashboard-table-card">
+
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h5>Последние позиции остатков</h5>
+        <a href="/stock" class="btn btn-outline-secondary btn-sm">
+            Все остатки →
+        </a>
+    </div>
+
     <div class="table-responsive">
-        <table class="table table-hover mb-0">
+
+        <table class="table table-hover dashboard-table mb-0">
+
             <thead>
                 <tr>
                     <th>Ячейка</th>
                     <th>SKU</th>
                     <th>Наименование</th>
-                    <th>Количество</th>
+                    <th class="text-end">Количество</th>
                 </tr>
             </thead>
+
             <tbody>
+
             {% for s in stock_rows %}
+
                 <tr>
-                    <td>{{ s.location.code }}</td>
+                    <td>
+                        <span class="fw-semibold">{{ s.location.code }}</span>
+                    </td>
                     <td>{{ s.item.sku }}</td>
                     <td>{{ s.item.name }}</td>
-                    <td>{{ s.qty }}</td>
+                    <td class="text-end fw-semibold">{{ s.qty }}</td>
                 </tr>
+
             {% else %}
-                <tr><td colspan="4" class="text-secondary">Пока нет остатков</td></tr>
+
+                <tr>
+                    <td colspan="4" class="text-center text-secondary py-4">
+                        Пока нет остатков
+                    </td>
+                </tr>
+
             {% endfor %}
+
             </tbody>
+
         </table>
+
     </div>
+
 </div>
 
 {% endblock %}

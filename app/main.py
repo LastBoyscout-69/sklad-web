@@ -16,7 +16,7 @@ from fastapi import UploadFile, File
 from sqlalchemy import select, func, or_, text
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db, SessionLocal
-from .models import User, Item, Location, Stock, Movement, Rack, Section, Level
+from .models import User, Item, ItemCategory, Location, Stock, Movement, Rack, Section, Level
 from .security import hash_password, verify_password
 
 templates = Jinja2Templates(directory="app/templates")
@@ -31,6 +31,14 @@ async def lifespan(app: FastAPI):
 
     # Добавляем необходимые поля в таблицы.
     with engine.begin() as conn:
+
+        # Добавляем поле категории в таблицу товаров.
+        conn.execute(text("""
+            ALTER TABLE items
+            ADD COLUMN IF NOT EXISTS category_id INTEGER
+            REFERENCES item_categories(id)
+            ON DELETE SET NULL
+        """))
 
         # Добавляем поле level_id в таблицу locations.
         conn.execute(text("""
@@ -216,10 +224,14 @@ def home(request: Request, db: Session = Depends(get_db)):
 
 # Показывает список номенклатуры; при наличии поисковой строки фильтрует товары по артикулу и названию.
 # Открывает список номенклатуры и выполняет поиск по артикулу или названию.
+
+
+
 @app.get("/items", response_class=HTMLResponse)
 def items_page(
     request: Request,
     q: str = "",
+    category_id: int = None,
     db: Session = Depends(get_db)
 ):
     # Проверяем авторизацию.
@@ -232,8 +244,74 @@ def items_page(
     if not has_permission(user, "can_view_items"):
         raise HTTPException(status_code=403, detail="Нет доступа к номенклатуре")
 
-    # Формируем запрос к базе данных.
+    # Получаем корневые категории.
+    categories = db.scalars(
+        select(ItemCategory)
+        .where(ItemCategory.parent_id.is_(None))
+        .order_by(ItemCategory.name)
+    ).all()
+
+    # Определяем категории, которые нужно автоматически раскрыть.
+    expanded_category_ids = set()
+
+    if category_id is not None:
+        current_id = category_id
+
+        while current_id is not None:
+            parent_id = db.scalar(
+                select(ItemCategory.parent_id)
+                .where(ItemCategory.id == current_id)
+            )
+
+            if parent_id is None:
+                break
+
+            expanded_category_ids.add(parent_id)
+            current_id = parent_id
+
+        
+                # Проверяем, существует ли выбранная категория.
+        selected_category = db.get(ItemCategory, category_id)
+
+        if selected_category is None:
+            category_id = None
+            expanded_category_ids.clear()
+        else:
+            # Если у выбранной категории есть подкатегории,
+            # автоматически раскрываем её.
+            has_children = db.scalar(
+                select(ItemCategory.id)
+                .where(ItemCategory.parent_id == category_id)
+                .limit(1)
+            )
+
+            if has_children:
+                expanded_category_ids.add(category_id)
+
+    # Формируем запрос к товарам.
     stmt = select(Item).order_by(Item.sku)
+
+    # Если выбрана категория, учитываем также все её подкатегории.
+    if category_id is not None:
+        category_ids = set()
+
+        def collect_category_ids(current_id):
+            if current_id in category_ids:
+                return
+
+            category_ids.add(current_id)
+
+            child_ids = db.scalars(
+                select(ItemCategory.id)
+                .where(ItemCategory.parent_id == current_id)
+            ).all()
+
+            for child_id in child_ids:
+                collect_category_ids(child_id)
+
+        collect_category_ids(category_id)
+
+        stmt = stmt.where(Item.category_id.in_(category_ids))
 
     # Если введён поисковый запрос, ищем по артикулу и названию.
     if q.strip():
@@ -255,9 +333,127 @@ def items_page(
             "request": request,
             "user": user,
             "items": items,
-            "q": q
+            "q": q,
+            "categories": categories,
+            "selected_category_id": category_id,
+            "expanded_category_ids": expanded_category_ids
         }
     )
+
+
+
+# ============================================================
+# Управление категориями номенклатуры
+# ============================================================
+
+@app.post("/categories/create")
+def create_category(
+    request: Request,
+    name: str = Form(...),
+    parent_id: str = Form(""),
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_edit_items"):
+        raise HTTPException(status_code=403, detail="Нет доступа")
+
+    name = name.strip()
+
+    if not name:
+        raise HTTPException(status_code=400, detail="Введите название категории")
+
+    parent = None
+
+    if parent_id.strip():
+        parent_id_value = int(parent_id)
+        parent = db.get(ItemCategory, parent_id_value)
+
+        if not parent:
+            raise HTTPException(status_code=404, detail="Родительская категория не найдена")
+
+    category = ItemCategory(
+        name=name,
+        parent_id=parent.id if parent else None
+    )
+
+    db.add(category)
+    db.commit()
+
+    return RedirectResponse("/items", status_code=303)
+
+
+@app.post("/categories/{category_id}/rename")
+def rename_category(
+    category_id: int,
+    request: Request,
+    name: str = Form(...),
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_edit_items"):
+        raise HTTPException(status_code=403, detail="Нет доступа")
+
+    category = db.get(ItemCategory, category_id)
+
+    if not category:
+        raise HTTPException(status_code=404, detail="Категория не найдена")
+
+    name = name.strip()
+
+    if not name:
+        raise HTTPException(status_code=400, detail="Введите название категории")
+
+    category.name = name
+    db.commit()
+
+    return RedirectResponse("/items", status_code=303)
+
+
+@app.post("/categories/{category_id}/delete")
+def delete_category(
+    category_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_edit_items"):
+        raise HTTPException(status_code=403, detail="Нет доступа")
+
+    category = db.get(ItemCategory, category_id)
+
+    if not category:
+        raise HTTPException(status_code=404, detail="Категория не найдена")
+
+    if category.children:
+        raise HTTPException(
+            status_code=400,
+            detail="Сначала удалите или переместите подкатегории"
+        )
+
+    if category.items:
+        raise HTTPException(
+            status_code=400,
+            detail="Сначала переместите товары из этой категории"
+        )
+
+    db.delete(category)
+    db.commit()
+
+    return RedirectResponse("/items", status_code=303)
+
+
 
 # Открывает страницу управления пользователями.
 # Доступ разрешён только администраторам и пользователям с соответствующим правом.
@@ -1218,12 +1414,14 @@ def import_stock(
 
 
 # Создаёт новую номенклатуру.
+
 @app.post("/items")
 def create_item(
     request: Request,
     sku: str = Form(...),
     name: str = Form(...),
     barcode: str = Form(""),
+    category_id: str = Form(""),
     db: Session = Depends(get_db)
 ):
     # Проверяем авторизацию пользователя.
@@ -1247,6 +1445,16 @@ def create_item(
     if not sku or not name:
         raise HTTPException(400, "Укажите артикул и наименование")
 
+    # Преобразуем категорию в число или None.
+    category_id_value = int(category_id) if category_id.strip() else None
+
+    # Проверяем существование выбранной категории.
+    if category_id_value is not None:
+        category = db.get(ItemCategory, category_id_value)
+
+        if not category:
+            raise HTTPException(400, "Выбранная категория не найдена")
+
     # Проверяем уникальность артикула.
     existing = db.scalar(select(Item).where(Item.sku == sku))
     if existing:
@@ -1264,14 +1472,17 @@ def create_item(
     db.add(Item(
         sku=sku,
         name=name,
-        barcode=barcode
+        barcode=barcode,
+        category_id=category_id_value
     ))
     db.commit()
 
     return RedirectResponse("/items", status_code=303)
 
 
+
 # Обновляет артикул, наименование и штрихкод существующего товара.
+
 @app.post("/items/{item_id}/edit")
 def edit_item(
     item_id: int,
@@ -1279,6 +1490,7 @@ def edit_item(
     sku: str = Form(...),
     name: str = Form(...),
     barcode: str = Form(""),
+    category_id: str = Form(""),
     db: Session = Depends(get_db)
 ):
     # Проверяем авторизацию пользователя.
@@ -1307,6 +1519,16 @@ def edit_item(
     if not item:
         raise HTTPException(404, "Товар не найден")
 
+    # Преобразуем категорию в число или None.
+    category_id_value = int(category_id) if category_id.strip() else None
+
+    # Проверяем существование выбранной категории.
+    if category_id_value is not None:
+        category = db.get(ItemCategory, category_id_value)
+
+        if not category:
+            raise HTTPException(400, "Выбранная категория не найдена")
+
     # Проверяем, не занят ли артикул другим товаром.
     existing = db.scalar(
         select(Item).where(
@@ -1334,10 +1556,12 @@ def edit_item(
     item.sku = sku
     item.name = name
     item.barcode = barcode
+    item.category_id = category_id_value
 
     db.commit()
 
     return RedirectResponse("/items", status_code=303)
+
 
 
 # Создаёт стеллаж и заданное количество секций внутри него.
