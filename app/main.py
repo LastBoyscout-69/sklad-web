@@ -1463,6 +1463,7 @@ def generate_structure(
 # Показывает адреса ячеек в табличном виде и применяет фильтры по стеллажу, секции, уровню и поисковой строке.
 
 
+
 @app.get("/addresses", response_class=HTMLResponse)
 def addresses_page(
     request: Request,
@@ -1491,6 +1492,8 @@ def addresses_page(
     level_filter = int(level_id) if level_id.isdigit() else None
 
     # Формируем запрос списка адресов.
+    # outerjoin позволяет находить отдельные ячейки,
+    # которые не привязаны к стеллажам и уровням.
     query = (
         select(
             Location.id,
@@ -1500,9 +1503,9 @@ def addresses_page(
             Section.number.label("section_number"),
             Level.number.label("level_number")
         )
-        .join(Location.level)
-        .join(Level.section)
-        .join(Section.rack)
+        .outerjoin(Location.level)
+        .outerjoin(Level.section)
+        .outerjoin(Section.rack)
     )
 
     # Фильтр по стеллажу.
@@ -1561,6 +1564,7 @@ def addresses_page(
         "level_id": level_filter,
         "q": q
     })
+
 
 
 # Изменяет настройку смешанного хранения ячейки.
@@ -2148,7 +2152,7 @@ def transfer_operation(
                 # Проверяем, нет ли в целевой ячейке другого товара.
         # Если смешанное хранение разрешено, проверку пропускаем.
         other_stock = None
-        
+
         if not to_location.allow_mixed:
             other_stock = db.scalar(
                 select(Stock)
