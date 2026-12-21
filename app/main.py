@@ -167,20 +167,52 @@ def health():
     return {"status": "ok"}
 
 # Открывает главную панель: проверяет авторизацию и загружает сводные показатели склада.
+
+# Открывает главную панель и показывает сводные показатели склада.
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, db: Session = Depends(get_db)):
+    # Проверяем авторизацию.
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
-    stock_rows = db.scalars(select(Stock).order_by(Stock.id.desc()).limit(12)).all()
+
+    # Проверяем право на просмотр остатков.
+    can_view_stock = has_permission(user, "can_view_stock")
+
+    # Загружаем остатки только пользователям с соответствующим правом.
+    if can_view_stock:
+        stock_rows = db.scalars(
+            select(Stock)
+            .order_by(Stock.id.desc())
+            .limit(12)
+        ).all()
+
+        stock_lines = db.scalar(
+            select(func.count(Stock.id)).where(Stock.qty > 0)
+        ) or 0
+    else:
+        stock_rows = []
+        stock_lines = 0
+
+    # Формируем общие показатели склада.
     counts = {
         "items": db.scalar(select(func.count(Item.id))) or 0,
         "locations": db.scalar(select(func.count(Location.id))) or 0,
-        "stock_lines": db.scalar(select(func.count(Stock.id)).where(Stock.qty > 0)) or 0,
+        "stock_lines": stock_lines,
     }
-    return templates.TemplateResponse("dashboard.html", {
-        "request": request, "user": user, "counts": counts, "stock_rows": stock_rows
-    })
+
+    # Передаём данные главной странице.
+    return templates.TemplateResponse(
+        "dashboard.html",
+        {
+            "request": request,
+            "user": user,
+            "counts": counts,
+            "stock_rows": stock_rows
+        }
+    )
+
 
 # Показывает список номенклатуры; при наличии поисковой строки фильтрует товары по артикулу и названию.
 # Открывает список номенклатуры и выполняет поиск по артикулу или названию.
@@ -366,6 +398,7 @@ async def update_user(
 
 
 # Открывает страницу импорта и экспорта.
+
 @app.get("/import-export", response_class=HTMLResponse)
 def import_export_page(
     request: Request,
@@ -381,6 +414,7 @@ def import_export_page(
     can_open_import = (
         has_permission(user, "can_import_items")
         or has_permission(user, "can_import_locations")
+        or has_permission(user, "can_import_stock")
         or user.role == "admin"
     )
 
@@ -944,11 +978,11 @@ def import_stock(
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Импорт остатков разрешён только администратору.
-    if user.role != "admin":
+# Проверяем право на импорт остатков.
+    if not has_permission(user, "can_import_stock"):
         raise HTTPException(
             status_code=403,
-            detail="Импорт остатков доступен только администратору"
+            detail="Недостаточно прав для импорта остатков"
         )
 
     result = ""
@@ -1801,21 +1835,34 @@ def create_single_location(
 
 
 # УСТАРЕВШИЙ маршрут: создаёт фиксированный набор ячеек без привязки к уровням. Его лучше не использовать для новой структуры.
+
+# УСТАРЕВШИЙ маршрут: создаёт фиксированный набор ячеек.
 @app.post("/locations/generate")
 def generate_locations(
     request: Request,
     db: Session = Depends(get_db)
 ):
+    # Проверяем авторизацию.
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
+    # Проверяем право на создание ячеек.
+    if not has_permission(user, "can_create_locations"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к созданию ячеек"
+        )
+
+    # Получаем существующие адреса.
     existing_codes = set(
         db.scalars(select(Location.code)).all()
     )
 
     new_locations = []
 
+    # Формируем стандартную структуру склада.
     for rack in range(1, 11):
         for section in range(1, 11):
             for level in range(1, 5):
@@ -1823,8 +1870,11 @@ def generate_locations(
                     code = f"{rack:02d}-{section:02d}-{level:02d}-{cell}"
 
                     if code not in existing_codes:
-                        new_locations.append(Location(code=code))
+                        new_locations.append(
+                            Location(code=code)
+                        )
 
+    # Сохраняем новые ячейки.
     db.add_all(new_locations)
     db.commit()
 
@@ -1832,6 +1882,7 @@ def generate_locations(
         f"/locations?created={len(new_locations)}",
         status_code=303
     )
+
 
 # Показывает страницу входа в систему.
 @app.get("/login", response_class=HTMLResponse)

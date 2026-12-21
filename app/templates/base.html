@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="ru">
 
@@ -46,7 +47,7 @@
                 </a>
                 {% endif %}
 
-                {% if user.can_import_items or user.can_import_locations or user.role == "admin" %}
+                {% if user.can_import_items or user.can_import_locations or user.can_import_stock or user.role == "admin" %}
                 <a class="btn btn-sm btn-outline-warning" href="/import-export">
                     Импорт / Экспорт
                 </a>
@@ -75,6 +76,7 @@
                     Расход
                 </a>
                 {% endif %}
+
                 {% if user.role == "admin" or user.can_transfer %}
                 <a class="btn btn-sm btn-outline-success" href="/transfer">
                     Перемещение

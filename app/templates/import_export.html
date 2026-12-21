@@ -1,3 +1,4 @@
+
 {% extends "base.html" %}
 {% block content %}
 
@@ -49,8 +50,8 @@
     </div>
     {% endif %}
 
-    <!-- Импорт остатков: только для администратора -->
-    {% if user.role == "admin" %}
+    <!-- Импорт остатков -->
+    {% if user.role == "admin" or user.can_import_stock %}
     <div class="col-12 col-lg-4">
         <div class="card p-3 h-100">
             <h5>3. Импорт остатков</h5>
