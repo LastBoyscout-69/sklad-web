@@ -681,6 +681,7 @@ def import_items(
 
 
 
+
 # ============================================================
 # Импорт структуры склада из Excel
 # ============================================================
@@ -691,7 +692,7 @@ def import_locations(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-        # Проверяем авторизацию.
+    # Проверяем авторизацию.
     user = current_user(request, db)
 
     if not user:
@@ -704,37 +705,47 @@ def import_locations(
             detail="Нет доступа к импорту структуры ячеек"
         )
 
-    # Проверяем расширение файла.
-    if not file.filename or not file.filename.lower().endswith(".xlsx"):
-        return templates.TemplateResponse(
-            "import_export.html",
-            {
-                "request": request,
-                "user": user,
-                "result": "Ошибка: загрузите файл Excel с расширением .xlsx"
-            }
-        )
+    workbook = None
 
     try:
+        # Проверяем расширение файла.
+        if not file.filename or not file.filename.lower().endswith(".xlsx"):
+            raise ValueError(
+                "Загрузите файл Excel с расширением .xlsx"
+            )
+
         # Открываем Excel-файл.
-        workbook = load_workbook(file.file, read_only=True, data_only=True)
+        workbook = load_workbook(
+            file.file,
+            read_only=True,
+            data_only=True
+        )
+
         sheet = workbook.active
 
-        # Проверяем заголовки.
+        # Безопасно читаем первую строку с заголовками.
+        header_row = next(
+            sheet.iter_rows(
+                min_row=1,
+                max_row=1,
+                max_col=4,
+                values_only=True
+            ),
+            None
+        )
+
+        if not header_row:
+            raise ValueError("Excel-файл пустой")
+
         headers = [
-            str(cell.value).strip() if cell.value is not None else ""
-            for cell in sheet[1]
+            str(value).strip() if value is not None else ""
+            for value in header_row
         ]
 
-        if headers[:4] != ["Стеллаж", "Секция", "Уровень", "Ячейка"]:
-            workbook.close()
-            return templates.TemplateResponse(
-                "import_export.html",
-                {
-                    "request": request,
-                    "user": user,
-                    "result": "Ошибка: первая строка должна содержать столбцы: Стеллаж, Секция, Уровень, Ячейка"
-                }
+        if headers != ["Стеллаж", "Секция", "Уровень", "Ячейка"]:
+            raise ValueError(
+                "Первая строка должна содержать столбцы: "
+                "Стеллаж, Секция, Уровень, Ячейка"
             )
 
         # Сначала проверяем весь файл.
@@ -742,9 +753,14 @@ def import_locations(
         errors = []
 
         for row_number, row in enumerate(
-            sheet.iter_rows(min_row=2, max_col=4, values_only=True),
+            sheet.iter_rows(
+                min_row=2,
+                max_col=4,
+                values_only=True
+            ),
             start=2
         ):
+            # Пропускаем полностью пустые строки.
             if not any(value is not None for value in row):
                 continue
 
@@ -752,6 +768,9 @@ def import_locations(
                 numbers = []
 
                 for value in row:
+                    if value is None or isinstance(value, bool):
+                        raise ValueError
+
                     number = float(value)
 
                     if not number.is_integer():
@@ -766,12 +785,10 @@ def import_locations(
 
                 rows.append(numbers)
 
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 errors.append(
                     f"Строка {row_number}: нужны целые числа от 1 до 999"
                 )
-
-        workbook.close()
 
         # Если есть ошибки, ничего не записываем.
         if errors:
@@ -779,6 +796,9 @@ def import_locations(
                 "Импорт отменён. Обнаружены ошибки:\n"
                 + "\n".join(errors[:20])
             )
+
+        elif not rows:
+            result = "Импорт отменён: в файле нет данных для загрузки."
 
         else:
             # Убираем повторяющиеся строки.
@@ -793,14 +813,24 @@ def import_locations(
 
             # Получаем существующие адреса.
             existing_codes = set(
-                db.scalars(select(Location.code)).all()
+                db.scalars(
+                    select(Location.code)
+                ).all()
             )
 
             # Создаём недостающие элементы структуры.
-            for rack_number, section_number, level_number, cell_number in unique_rows:
+            for (
+                rack_number,
+                section_number,
+                level_number,
+                cell_number
+            ) in unique_rows:
 
+                # Ищем стеллаж.
                 rack = db.scalar(
-                    select(Rack).where(Rack.number == rack_number)
+                    select(Rack).where(
+                        Rack.number == rack_number
+                    )
                 )
 
                 if not rack:
@@ -812,6 +842,7 @@ def import_locations(
                     db.flush()
                     created_racks += 1
 
+                # Ищем секцию.
                 section = db.scalar(
                     select(Section).where(
                         Section.rack_id == rack.id,
@@ -828,6 +859,7 @@ def import_locations(
                     db.flush()
                     created_sections += 1
 
+                # Ищем уровень.
                 level = db.scalar(
                     select(Level).where(
                         Level.section_id == section.id,
@@ -844,6 +876,7 @@ def import_locations(
                     db.flush()
                     created_levels += 1
 
+                # Формируем полный адрес ячейки.
                 code = (
                     f"{rack_number:02d}-"
                     f"{section_number:02d}-"
@@ -851,6 +884,7 @@ def import_locations(
                     f"{cell_number}"
                 )
 
+                # Создаём только отсутствующие ячейки.
                 if code not in existing_codes:
                     db.add(
                         Location(
@@ -858,9 +892,11 @@ def import_locations(
                             level_id=level.id
                         )
                     )
+
                     existing_codes.add(code)
                     created_cells += 1
 
+            # Сохраняем весь импорт одной транзакцией.
             db.commit()
 
             result = (
@@ -876,6 +912,9 @@ def import_locations(
         result = f"Ошибка импорта: {error}"
 
     finally:
+        if workbook is not None:
+            workbook.close()
+
         file.file.close()
 
     return templates.TemplateResponse(
@@ -888,9 +927,11 @@ def import_locations(
     )
 
 
+
 # ============================================================
 # Импорт остатков из Excel
 # ============================================================
+
 
 @app.post("/import/stock", response_class=HTMLResponse)
 def import_stock(
@@ -903,7 +944,7 @@ def import_stock(
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-        # Импорт остатков разрешён только администратору.
+    # Импорт остатков разрешён только администратору.
     if user.role != "admin":
         raise HTTPException(
             status_code=403,
@@ -914,7 +955,7 @@ def import_stock(
 
     try:
         # Проверяем расширение файла.
-        if not file.filename.lower().endswith(".xlsx"):
+        if not file.filename or not file.filename.lower().endswith(".xlsx"):
             raise ValueError("Нужен файл Excel с расширением .xlsx.")
 
         # Открываем Excel.
@@ -942,31 +983,17 @@ def import_stock(
 
         # Получаем все строки файла.
         rows_data = []
-        used_addresses = set()
 
         for row_number, row in enumerate(
-            sheet.iter_rows(min_row=2, values_only=True),
+            sheet.iter_rows(min_row=2, max_col=4, values_only=True),
             start=2
         ):
             sku = str(row[0]).strip() if row[0] is not None else ""
             name = str(row[1]).strip() if row[1] is not None else ""
             address = str(row[2]).strip() if row[2] is not None else ""
 
-            if row[3] is None:
-                raise ValueError(
-                    f"Строка {row_number}: не указано количество."
-                )
-
-            try:
-                qty_text = str(row[3]).strip().replace(",", ".")
-                qty = float(qty_text)
-            except (ValueError, TypeError):
-                raise ValueError(
-                    f"Строка {row_number}: неверное количество."
-                )
-
-            # Пустые строки пропускаем.
-            if not sku and not name and not address:
+            # Полностью пустые строки пропускаем.
+            if not sku and not name and not address and row[3] is None:
                 continue
 
             if not sku:
@@ -984,18 +1011,23 @@ def import_stock(
                     f"Строка {row_number}: не указан адрес."
                 )
 
+            if row[3] is None:
+                raise ValueError(
+                    f"Строка {row_number}: не указано количество."
+                )
+
+            try:
+                qty_text = str(row[3]).strip().replace(",", ".")
+                qty = float(qty_text)
+            except (ValueError, TypeError):
+                raise ValueError(
+                    f"Строка {row_number}: неверное количество."
+                )
+
             if qty <= 0:
                 raise ValueError(
                     f"Строка {row_number}: количество должно быть больше нуля."
                 )
-
-            # Один адрес может встречаться только один раз.
-            if address in used_addresses:
-                raise ValueError(
-                    f"Строка {row_number}: адрес {address} повторяется в файле."
-                )
-
-            used_addresses.add(address)
 
             rows_data.append({
                 "row_number": row_number,
@@ -1007,6 +1039,9 @@ def import_stock(
 
         if not rows_data:
             raise ValueError("В Excel нет данных для импорта.")
+
+        # Запоминаем товары, указанные для каждого адреса.
+        used_addresses = {}
 
         # Проверяем товары и адреса.
         for data in rows_data:
@@ -1032,33 +1067,79 @@ def import_stock(
                     f"адрес {data['address']} не найден."
                 )
 
-            # Проверяем, занят ли адрес любым товаром.
-            occupied = db.scalar(
-                select(Stock).where(
-                    Stock.location_id == location.id,
-                    Stock.qty > 0
-                )
+            # 9999 всегда разрешает смешанное хранение.
+            allow_mixed = (
+                location.allow_mixed or location.code == "9999"
             )
 
-            if occupied:
+            # Проверяем повторение адреса в Excel.
+            address_items = used_addresses.setdefault(
+                location.id, set()
+            )
+
+            if item.id in address_items:
                 raise ValueError(
                     f"Строка {data['row_number']}: "
-                    f"ячейка {data['address']} уже занята."
+                    f"товар {data['sku']} повторяется для адреса "
+                    f"{data['address']}."
                 )
+
+            if address_items and not allow_mixed:
+                raise ValueError(
+                    f"Строка {data['row_number']}: "
+                    f"обычная ячейка {data['address']} "
+                    f"указана для нескольких товаров."
+                )
+
+            address_items.add(item.id)
+
+            # Проверяем существующие остатки.
+            if not allow_mixed:
+                occupied = db.scalar(
+                    select(Stock)
+                    .where(
+                        Stock.location_id == location.id,
+                        Stock.qty > 0
+                    )
+                    .with_for_update()
+                )
+
+                if occupied:
+                    raise ValueError(
+                        f"Строка {data['row_number']}: "
+                        f"ячейка {data['address']} уже занята."
+                    )
+
+            # Ищем остаток именно этого товара в этой ячейке.
+            existing_stock = db.scalar(
+                select(Stock)
+                .where(
+                    Stock.item_id == item.id,
+                    Stock.location_id == location.id
+                )
+                .with_for_update()
+            )
 
             data["item_id"] = item.id
             data["location_id"] = location.id
+            data["existing_stock"] = existing_stock
 
         # Записываем остатки только после проверки всех строк.
         for data in rows_data:
-            db.add(
-                Stock(
-                    item_id=data["item_id"],
-                    location_id=data["location_id"],
-                    qty=data["qty"]
-                )
-            )
+            existing_stock = data["existing_stock"]
 
+            if existing_stock:
+                existing_stock.qty += data["qty"]
+            else:
+                db.add(
+                    Stock(
+                        item_id=data["item_id"],
+                        location_id=data["location_id"],
+                        qty=data["qty"]
+                    )
+                )
+
+            # Записываем движение товара.
             db.add(
                 Movement(
                     item_id=data["item_id"],
@@ -1084,6 +1165,8 @@ def import_stock(
         result = f"Импорт отменён. {type(error).__name__}: {error}"
 
     finally:
+        if "workbook" in locals():
+            workbook.close()
         file.file.close()
 
     return templates.TemplateResponse(
@@ -1094,6 +1177,7 @@ def import_stock(
             "result": result
         }
     )
+
 
 
 # Создаёт новую позицию номенклатуры после проверки обязательных полей и уникальности артикула.
