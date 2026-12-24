@@ -2,55 +2,117 @@
 # Главный модуль веб-приложения складского учёта на FastAPI.
 # Здесь находятся настройки приложения и HTTP-маршруты; модели данных описаны отдельно в app/models.py.
 import os
+import secrets
+import hashlib
+import json
+
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
+
 from contextlib import asynccontextmanager
-from datetime import datetime
-from fastapi import FastAPI, Request, Depends, Form, HTTPException
-from fastapi.responses import RedirectResponse, HTMLResponse
+from datetime import datetime, timedelta
+
+from fastapi import (
+    FastAPI, Request, Depends, Form,
+    HTTPException, Header, UploadFile, File
+)
+
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+from fastapi.responses import (
+    RedirectResponse,
+    HTMLResponse,
+    FileResponse
+)
+
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
+from math import isfinite
 from openpyxl import load_workbook, Workbook
-from fastapi import UploadFile, File
-from sqlalchemy import select, func, or_, text
+
+from sqlalchemy import select, func, or_, text, String
 from sqlalchemy.orm import Session
+
+from .models import (
+    PutawayTask,
+    User,
+    ApiToken,
+    Item,
+    ItemCategory,
+    Location,
+    Stock,
+    Movement,
+    Rack,
+    Section,
+    Level,
+    WMSStrategy,
+    ReceiptDocument,
+    ReceiptDocumentLine,
+    DispatchDocument,
+    DispatchDocumentLine
+)
+
 from .database import Base, engine, get_db, SessionLocal
-from .models import User, Item, ItemCategory, Location, Stock, Movement, Rack, Section, Level
 from .security import hash_password, verify_password
+
+from pydantic import BaseModel
+
+api_security = HTTPBearer()
 
 templates = Jinja2Templates(directory="app/templates")
 
-# Запускает подготовку приложения: создаёт таблицы, добавляет недостающее поле locations.level_id и при необходимости создаёт администратора.
 
-
+# Запускает подготовку приложения: создаёт таблицы, добавляет недостающие поля и при необходимости создаёт администратора.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Создаём таблицы базы данных, если их ещё нет.
     Base.metadata.create_all(bind=engine)
 
     # Добавляем необходимые поля в таблицы.
+    # Добавляем необходимые поля в таблицы.
     with engine.begin() as conn:
 
         # Добавляем поле категории в таблицу товаров.
+                # Связь движения с документом прихода.
         conn.execute(text("""
-            ALTER TABLE items
-            ADD COLUMN IF NOT EXISTS category_id INTEGER
-            REFERENCES item_categories(id)
-            ON DELETE SET NULL
+            ALTER TABLE movements
+                ADD COLUMN IF NOT EXISTS receipt_document_id INTEGER
+                    REFERENCES receipt_documents(id) ON DELETE SET NULL
         """))
 
-        # Добавляем поле level_id в таблицу locations.
+        # Связь движения с документом расхода.
         conn.execute(text("""
-            ALTER TABLE locations
-            ADD COLUMN IF NOT EXISTS level_id INTEGER
-            REFERENCES levels(id) ON DELETE RESTRICT
+            ALTER TABLE movements
+                ADD COLUMN IF NOT EXISTS dispatch_document_id INTEGER
+                    REFERENCES dispatch_documents(id) ON DELETE SET NULL
         """))
 
-        # Добавляем настройку смешанного хранения ячеек.
+        # Добавляем поля структуры и настроек складских ячеек.
         conn.execute(text("""
             ALTER TABLE locations
-            ADD COLUMN IF NOT EXISTS allow_mixed BOOLEAN NOT NULL DEFAULT FALSE
+                ADD COLUMN IF NOT EXISTS level_id INTEGER
+                    REFERENCES levels(id) ON DELETE RESTRICT,
+
+                ADD COLUMN IF NOT EXISTS allow_mixed BOOLEAN
+                    NOT NULL DEFAULT FALSE,
+
+                ADD COLUMN IF NOT EXISTS location_type VARCHAR(30)
+                    NOT NULL DEFAULT 'storage',
+
+                ADD COLUMN IF NOT EXISTS zone VARCHAR(100),
+
+                ADD COLUMN IF NOT EXISTS max_weight_kg DOUBLE PRECISION,
+
+                ADD COLUMN IF NOT EXISTS width_cm DOUBLE PRECISION,
+
+                ADD COLUMN IF NOT EXISTS height_cm DOUBLE PRECISION,
+
+                ADD COLUMN IF NOT EXISTS length_cm DOUBLE PRECISION,
+
+                ADD COLUMN IF NOT EXISTS is_active BOOLEAN
+                    NOT NULL DEFAULT TRUE
         """))
 
         # Добавляем адрес отправления и назначения в историю движений.
@@ -60,6 +122,20 @@ async def lifespan(app: FastAPI):
                     REFERENCES locations(id),
                 ADD COLUMN IF NOT EXISTS to_location_id INTEGER
                     REFERENCES locations(id)
+        """))
+
+        # Связь движения с документом прихода.
+        conn.execute(text("""
+            ALTER TABLE movements
+                ADD COLUMN IF NOT EXISTS receipt_document_id INTEGER
+                    REFERENCES receipt_documents(id) ON DELETE SET NULL
+        """))
+
+        # Связь движения с документом расхода.
+        conn.execute(text("""
+            ALTER TABLE movements
+                ADD COLUMN IF NOT EXISTS dispatch_document_id INTEGER
+                    REFERENCES dispatch_documents(id) ON DELETE SET NULL
         """))
 
         # Добавляем индивидуальные разрешения пользователей.
@@ -83,7 +159,8 @@ async def lifespan(app: FastAPI):
                 ADD COLUMN IF NOT EXISTS can_import_stock BOOLEAN NOT NULL DEFAULT FALSE,
 
                 ADD COLUMN IF NOT EXISTS can_manage_users BOOLEAN NOT NULL DEFAULT FALSE,
-                ADD COLUMN IF NOT EXISTS can_transfer BOOLEAN NOT NULL DEFAULT FALSE
+                ADD COLUMN IF NOT EXISTS can_transfer BOOLEAN NOT NULL DEFAULT FALSE,
+                ADD COLUMN IF NOT EXISTS can_change_putaway_location BOOLEAN NOT NULL DEFAULT FALSE
         """))
 
     # Создаём начальные записи.
@@ -125,12 +202,27 @@ async def lifespan(app: FastAPI):
             # Для ячейки 9999 разрешаем смешанное хранение.
             reception_location.allow_mixed = True
 
+        # Создаём стратегию Putaway, если её ещё нет.
+        putaway_strategy = db.scalar(
+            select(WMSStrategy).where(WMSStrategy.name == "putaway")
+        )
+
+        if not putaway_strategy:
+            db.add(
+                WMSStrategy(
+                    name="putaway",
+                    is_enabled=False,
+                    abc_enabled=False,
+                    use_temporary_location=True
+                )
+            )
+            
+
         # Сохраняем начальные записи.
         db.commit()
 
     # Запускаем приложение.
     yield
-
 
 
 app = FastAPI(title="Складской учёт", lifespan=lifespan)
@@ -143,6 +235,7 @@ app.add_middleware(
     https_only=False,
 )
 
+
 # Находит пользователя по идентификатору из сессии и возвращает его, только если учётная запись активна.
 def current_user(request: Request, db: Session):
     user_id = request.session.get("user_id")
@@ -151,12 +244,1100 @@ def current_user(request: Request, db: Session):
     user = db.get(User, user_id)
     return user if user and user.is_active else None
 
-# Формирует общий контекст и возвращает HTML-шаблон. В текущих маршрутах эта вспомогательная функция может не использоваться.
+# Данные для входа в Android-приложение.
+class ApiLoginRequest(BaseModel):
+    username: str
+    password: str
+
+class ApiReceiptRequest(BaseModel):
+    barcode: str
+    location_code: str
+    quantity: float
+
+class ApiItemResponse(BaseModel):
+    id: int
+    sku: str
+    name: str
+    barcode: str | None
+
+class ApiPutawayTaskResponse(BaseModel):
+    stock_id: int
+    sku: str
+    name: str
+    barcode: str | None
+    source_location: str
+    quantity: float
+    recommended_location: str        
+
+
+# Авторизация ТСД.
+@app.post("/api/auth/login")
+def api_login(
+    data: ApiLoginRequest,
+    db: Session = Depends(get_db)
+):
+    # Ищем пользователя по логину.
+    user = db.scalar(
+        select(User).where(User.username == data.username)
+    )
+
+    # Проверяем существование, активность и пароль.
+    if (
+        not user
+        or not user.is_active
+        or not verify_password(data.password, user.password_hash)
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Неверный логин или пароль"
+        )
+
+    # Создаём случайный токен.
+    access_token = secrets.token_urlsafe(32)
+
+    # В базе сохраняем только хеш токена.
+    token_hash = hashlib.sha256(
+        access_token.encode("utf-8")
+    ).hexdigest()
+
+    expires_at = datetime.now() + timedelta(days=30)
+
+    api_token = ApiToken(
+        user_id=user.id,
+        token_hash=token_hash,
+        expires_at=expires_at
+    )
+
+    db.add(api_token)
+    db.commit()
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "expires_at": expires_at,
+        "user": {
+            "id": user.id,
+            "username": user.username,
+            "role": user.role
+        }
+    }
+
+# Проверяет API-токен и возвращает активного пользователя.
+def get_api_user(
+    credentials: HTTPAuthorizationCredentials = Depends(api_security),
+    db: Session = Depends(get_db)
+):
+    access_token = credentials.credentials
+
+    token_hash = hashlib.sha256(
+        access_token.encode("utf-8")
+    ).hexdigest()
+
+    api_token = db.scalar(
+        select(ApiToken).where(
+            ApiToken.token_hash == token_hash,
+            ApiToken.revoked_at.is_(None),
+            ApiToken.expires_at > datetime.now()
+        )
+    )
+
+    if not api_token:
+        raise HTTPException(
+            status_code=401,
+            detail="Токен недействителен или истёк"
+        )
+
+    user = db.get(User, api_token.user_id)
+
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=401,
+            detail="Учётная запись неактивна"
+        )
+
+    return user
+
+# Папка с обновлениями Android-ТСД.
+TSD_UPDATE_DIR = (
+    Path(__file__).resolve().parent.parent
+    / "updates"
+    / "tsd"
+)
+
+TSD_VERSION_FILE = TSD_UPDATE_DIR / "version.json"
+TSD_APK_FILE = TSD_UPDATE_DIR / "app-release.apk"
+
+
+# Чтение информации о последней версии ТСД.
+def get_tsd_version():
+    if not TSD_VERSION_FILE.exists():
+        raise HTTPException(
+            status_code=503,
+            detail="Информация об обновлении пока недоступна"
+        )
+
+    try:
+        with open(TSD_VERSION_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        version_name = str(data["version_name"])
+        version_code = int(data["version_code"])
+
+        if not version_name or version_code < 1:
+            raise ValueError("Некорректная версия")
+
+        return {
+            "version_name": version_name,
+            "version_code": version_code,
+            "release_notes": str(data.get("release_notes", ""))
+        }
+
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+        raise HTTPException(
+            status_code=500,
+            detail="Некорректный файл version.json"
+        )
+
+
+# Проверка обновления ТСД.
+@app.get("/api/tsd/update/check")
+def api_tsd_update_check(
+    version_code: int = 0,
+    user: User = Depends(get_api_user)
+):
+    latest = get_tsd_version()
+
+    if not TSD_APK_FILE.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="Файл обновления пока не загружен"
+        )
+
+    update_available = version_code < latest["version_code"]
+
+    return {
+        "update_available": update_available,
+        "latest_version": latest["version_name"],
+        "latest_version_code": latest["version_code"],
+        "download_url": (
+            "/api/tsd/update/download"
+            if update_available
+            else None
+        ),
+        "release_notes": latest["release_notes"]
+    }
+
+
+# Скачивание APK.
+@app.get("/api/tsd/update/download")
+def api_tsd_update_download(
+    user: User = Depends(get_api_user)
+):
+    if not TSD_APK_FILE.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Файл обновления не найден"
+        )
+
+    return FileResponse(
+        path=str(TSD_APK_FILE),
+        media_type="application/vnd.android.package-archive",
+        filename="app-release.apk"
+    )
+
+# Проверка авторизации Android-приложения.
+@app.get("/api/auth/me")
+def api_auth_me(
+    user: User = Depends(get_api_user)
+):
+    return {
+        "id": user.id,
+        "username": user.username,
+        "role": user.role,
+        "is_active": user.is_active
+    }
+
+@app.get("/api/items/by-barcode/{barcode}", response_model=ApiItemResponse)
+def api_get_item_by_barcode(
+    barcode: str,
+    user: User = Depends(get_api_user),
+    db: Session = Depends(get_db)
+):
+    if not has_permission(user, "can_view_items"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к номенклатуре"
+        )
+
+    item = db.scalar(
+        select(Item).where(Item.barcode == barcode.strip())
+    )
+
+    if not item:
+        raise HTTPException(
+            status_code=404,
+            detail="Товар с таким штрихкодом не найден"
+        )
+
+    return ApiItemResponse(
+        id=item.id,
+        sku=item.sku,
+        name=item.name,
+        barcode=item.barcode
+    )
+
+@app.get("/api/items/by-barcode/{barcode}/stock")
+def api_get_item_stock_by_barcode(
+    barcode: str,
+    user: User = Depends(get_api_user),
+    db: Session = Depends(get_db)
+):
+    if not has_permission(user, "can_transfer"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к перемещению товаров"
+        )
+
+    item = db.scalar(
+        select(Item).where(Item.barcode == barcode.strip())
+    )
+
+    if not item:
+        raise HTTPException(
+            status_code=404,
+            detail="Товар с таким штрихкодом не найден"
+        )
+
+    rows = db.execute(
+        select(Location.code, Stock.qty)
+        .join(Stock, Stock.location_id == Location.id)
+        .where(
+            Stock.item_id == item.id,
+            Stock.qty > 0
+        )
+        .order_by(Location.code)
+    ).all()
+
+    return {
+        "success": True,
+        "item": {
+            "sku": item.sku,
+            "name": item.name,
+            "barcode": item.barcode
+        },
+        "locations": [
+            {
+                "code": code,
+                "quantity": quantity
+            }
+            for code, quantity in rows
+        ]
+    }
+
+@app.post("/api/operations/receipt")
+def api_receipt(
+    data: ApiReceiptRequest,
+    user: User = Depends(get_api_user),
+    db: Session = Depends(get_db)
+):
+    if not has_permission(user, "can_receive"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к приходу товаров"
+        )
+
+    if data.quantity <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Количество должно быть положительным"
+        )
+
+    item = db.scalar(
+        select(Item).where(
+            Item.barcode == data.barcode.strip()
+        )
+    )
+
+    if not item:
+        raise HTTPException(
+            status_code=404,
+            detail="Товар с таким штрихкодом не найден"
+        )
+
+    try:
+        location = db.scalar(
+            select(Location)
+            .where(Location.code == data.location_code.strip())
+            .with_for_update()
+        )
+
+        if not location:
+            raise ValueError(
+                f"Ячейка {data.location_code} не найдена"
+            )
+
+        validate_location(location, "in")
+
+        strategy = db.scalar(
+            select(WMSStrategy).where(
+                WMSStrategy.name == "putaway"
+            )
+        )
+
+        putaway_enabled = bool(
+            strategy and strategy.is_enabled
+        )
+
+        location_type = location.location_type or "storage"
+
+        if putaway_enabled:
+            if location_type not in ("receiving", "buffer"):
+                raise ValueError(
+                    "При включённом Putaway приход разрешён "
+                    "только в ячейки типов receiving или buffer"
+                )
+
+        stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.item_id == item.id,
+                Stock.location_id == location.id
+            )
+            .with_for_update()
+        )
+
+        if not location.allow_mixed:
+            other_stock = db.scalar(
+                select(Stock)
+                .where(
+                    Stock.location_id == location.id,
+                    Stock.item_id != item.id,
+                    Stock.qty > 0
+                )
+                .with_for_update()
+            )
+
+            if other_stock:
+                raise ValueError(
+                    "В ячейке уже находится другой товар"
+                )
+
+        if not stock:
+            stock = Stock(
+                item_id=item.id,
+                location_id=location.id,
+                qty=0
+            )
+            db.add(stock)
+
+        stock.qty += data.quantity
+
+        movement = Movement(
+            item_id=item.id,
+            location_id=location.id,
+            from_location_id=None,
+            to_location_id=location.id,
+            qty=data.quantity,
+            kind="in",
+            user_id=user.id
+        )
+
+        db.add(movement)
+
+        task_id = None
+        recommended_location_code = None
+
+        # Создаём отдельное задание на размещение.
+        if putaway_enabled and location_type in (
+            "receiving",
+            "buffer"
+        ):
+            db.flush()
+
+            recommended_location = recommend_putaway_location(
+                db,
+                item
+            )
+
+            task = PutawayTask(
+                source_movement_id=movement.id,
+                item_id=item.id,
+                source_location_id=location.id,
+                qty=data.quantity,
+                recommended_to_location_id=(
+                    recommended_location.id
+                    if recommended_location
+                    else None
+                ),
+                status="pending"
+            )
+
+            db.add(task)
+            db.flush()
+
+            task_id = task.id
+
+            if recommended_location:
+                recommended_location_code = (
+                    recommended_location.code
+                )
+
+        db.commit()
+
+        return {
+            "success": True,
+            "message": "Приход товара успешно выполнен",
+            "item": {
+                "sku": item.sku,
+                "name": item.name,
+                "barcode": item.barcode
+            },
+            "location": location.code,
+            "quantity": data.quantity,
+            "new_stock": stock.qty,
+            "putaway_task": {
+                "id": task_id,
+                "status": "pending" if task_id else None,
+                "recommended_location": recommended_location_code
+            }
+        }
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+
+@app.get(
+    "/api/operations/putaway/tasks",
+    response_model=list[ApiPutawayTaskResponse]
+)
+def api_putaway_tasks(
+    user: User = Depends(get_api_user),
+    db: Session = Depends(get_db)
+):
+    if not has_permission(user, "can_transfer"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к размещению товаров"
+        )
+
+    strategy = db.scalar(
+        select(WMSStrategy).where(
+            WMSStrategy.name == "putaway"
+        )
+    )
+
+    if not strategy or not strategy.is_enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="Стратегия Putaway отключена"
+        )
+
+    pending_tasks = db.execute(
+        select(PutawayTask, Item, Location)
+        .join(Item, PutawayTask.item_id == Item.id)
+        .join(
+            Location,
+            PutawayTask.source_location_id == Location.id
+        )
+        .where(
+            PutawayTask.status.in_(["pending", "in_progress"]),
+            Location.is_active == True,
+            Location.location_type.in_(["receiving", "buffer"])
+        )
+        .order_by(
+            PutawayTask.created_at,
+            Location.code,
+            Item.sku
+        )
+    ).all()
+
+    tasks = []
+
+    for task, item, source_location in pending_tasks:
+        recommended_location = recommend_putaway_location(
+            db,
+            item
+        )
+
+        if not recommended_location:
+            continue
+
+        task.recommended_to_location_id = recommended_location.id
+
+        tasks.append(
+            ApiPutawayTaskResponse(
+                stock_id=task.id,
+                sku=item.sku,
+                name=item.name,
+                barcode=item.barcode,
+                source_location=source_location.code,
+                quantity=task.qty,
+                recommended_location=recommended_location.code
+            )
+        )
+
+    db.commit()
+
+    return tasks
+
+
+class ApiPutawayRequest(BaseModel):
+    stock_id: int
+    destination_code: str = ""
+
+class ApiTransferRequest(BaseModel):
+    barcode: str
+    from_location_code: str
+    to_location_code: str
+    quantity: float
+
+class ApiDispatchRequest(BaseModel):
+    barcode: str
+    location_code: str
+    quantity: float
+
+
+@app.post("/api/operations/putaway")
+def api_execute_putaway(
+    data: ApiPutawayRequest,
+    user: User = Depends(get_api_user),
+    db: Session = Depends(get_db)
+):
+    if not has_permission(user, "can_transfer"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к размещению товаров"
+        )
+
+    try:
+        # Теперь stock_id из запроса — это ID задания PutawayTask.
+        task = db.scalar(
+            select(PutawayTask)
+            .where(PutawayTask.id == data.stock_id)
+            .with_for_update()
+        )
+
+        if not task:
+            raise ValueError("Задание на размещение не найдено")
+
+        if task.status == "completed":
+            raise ValueError("Это задание уже выполнено")
+
+        if task.status not in ("pending", "in_progress"):
+            raise ValueError("Недопустимый статус задания")
+
+        item = db.get(Item, task.item_id)
+
+        source_location = db.scalar(
+            select(Location)
+            .where(Location.id == task.source_location_id)
+            .with_for_update()
+        )
+
+        if not item or not source_location:
+            raise ValueError(
+                "Не удалось определить товар или исходную ячейку"
+            )
+
+        if (
+            not source_location.is_active
+            or source_location.location_type not in (
+                "receiving",
+                "buffer"
+            )
+        ):
+            raise ValueError(
+                "Исходная ячейка не является приёмкой или буфером"
+            )
+
+        # Получаем остаток исходной ячейки.
+        source_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.item_id == item.id,
+                Stock.location_id == source_location.id
+            )
+            .with_for_update()
+        )
+
+        if not source_stock or source_stock.qty <= 0:
+            raise ValueError(
+                "В исходной ячейке отсутствует товар"
+            )
+
+        quantity = task.qty
+
+        if quantity <= 0:
+            raise ValueError(
+                "В задании указано некорректное количество"
+            )
+
+        if source_stock.qty < quantity:
+            raise ValueError(
+                "В исходной ячейке недостаточно товара "
+                "для выполнения задания"
+            )
+
+        # Пересчитываем рекомендацию на момент размещения.
+        recommended_location = recommend_putaway_location(
+            db,
+            item
+        )
+
+        can_change_location = has_permission(
+            user,
+            "can_change_putaway_location"
+        )
+
+        if (
+            data.destination_code.strip()
+            and not can_change_location
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Нет права изменять предложенную ячейку"
+            )
+
+        if can_change_location and data.destination_code.strip():
+            destination = db.scalar(
+                select(Location)
+                .where(
+                    Location.code == data.destination_code.strip()
+                )
+                .with_for_update()
+            )
+        else:
+            if not recommended_location:
+                raise ValueError(
+                    "Нет подходящих ячеек хранения для размещения товара"
+                )
+
+            destination = db.scalar(
+                select(Location)
+                .where(
+                    Location.id == recommended_location.id
+                )
+                .with_for_update()
+            )
+
+        if not destination:
+            raise ValueError("Ячейка назначения не найдена")
+
+        if (
+            not destination.is_active
+            or destination.location_type != "storage"
+        ):
+            raise ValueError(
+                "Для размещения можно выбирать только активные "
+                "ячейки типа storage"
+            )
+
+        # Проверяем правило хранения одного SKU в ячейке.
+        other_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.location_id == destination.id,
+                Stock.item_id != item.id,
+                Stock.qty > 0
+            )
+            .with_for_update()
+            .limit(1)
+        )
+
+        if other_stock and not destination.allow_mixed:
+            raise ValueError(
+                "В выбранной ячейке уже находится другой товар"
+            )
+
+        destination_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.location_id == destination.id,
+                Stock.item_id == item.id
+            )
+            .with_for_update()
+        )
+
+        # Перемещаем только количество текущего задания.
+        source_stock.qty -= quantity
+
+        if destination_stock:
+            destination_stock.qty += quantity
+        else:
+            db.add(
+                Stock(
+                    item_id=item.id,
+                    location_id=destination.id,
+                    qty=quantity
+                )
+            )
+
+        # Записываем перемещение в историю.
+        db.add(
+            Movement(
+                item_id=item.id,
+                location_id=source_location.id,
+                from_location_id=source_location.id,
+                to_location_id=destination.id,
+                recommended_to_location_id=(
+                    recommended_location.id
+                    if recommended_location
+                    else None
+                ),
+                qty=quantity,
+                kind="transfer",
+                user_id=user.id
+            )
+        )
+
+        # Закрываем задание.
+        now = datetime.now()
+
+        task.status = "completed"
+        task.actual_to_location_id = destination.id
+        task.completed_at = now
+        task.completed_by_user_id = user.id
+
+        if not task.started_at:
+            task.started_at = now
+
+        db.commit()
+
+        return {
+            "success": True,
+            "message": "Товар успешно размещён",
+            "task_id": task.id,
+            "status": task.status,
+            "sku": item.sku,
+            "name": item.name,
+            "quantity": quantity,
+            "source_location": source_location.code,
+            "destination_location": destination.code,
+            "recommended_location": (
+                recommended_location.code
+                if recommended_location
+                else None
+            )
+        }
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+@app.post("/api/operations/transfer")
+def api_transfer_operation(
+    data: ApiTransferRequest,
+    user: User = Depends(get_api_user),
+    db: Session = Depends(get_db)
+):
+    if not has_permission(user, "can_transfer"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к перемещению товаров"
+        )
+
+    barcode = data.barcode.strip()
+    from_location_code = data.from_location_code.strip()
+    to_location_code = data.to_location_code.strip()
+
+    if not barcode:
+        raise HTTPException(
+            status_code=400,
+            detail="Отсканируйте штрихкод товара"
+        )
+
+    if not from_location_code or not to_location_code:
+        raise HTTPException(
+            status_code=400,
+            detail="Укажите исходную и целевую ячейки"
+        )
+
+    if data.quantity <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Количество должно быть больше нуля"
+        )
+
+    if from_location_code == to_location_code:
+        raise HTTPException(
+            status_code=400,
+            detail="Исходная и целевая ячейки не должны совпадать"
+        )
+
+    try:
+        item = db.scalar(
+            select(Item).where(Item.barcode == barcode)
+        )
+
+        if not item:
+            raise ValueError(
+                "Товар с таким штрихкодом не найден"
+            )
+
+        locations = db.scalars(
+            select(Location)
+            .where(
+                Location.code.in_([
+                    from_location_code,
+                    to_location_code
+                ])
+            )
+            .order_by(Location.id)
+            .with_for_update()
+        ).all()
+
+        locations_by_code = {
+            location.code: location
+            for location in locations
+        }
+
+        from_location = locations_by_code.get(
+            from_location_code
+        )
+        to_location = locations_by_code.get(
+            to_location_code
+        )
+
+        if not from_location:
+            raise ValueError(
+                "Исходная ячейка не найдена"
+            )
+
+        if not to_location:
+            raise ValueError(
+                "Целевая ячейка не найдена"
+            )
+
+        validate_location(from_location, "transfer_from")
+        validate_location(to_location, "transfer_to")
+
+        source_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.item_id == item.id,
+                Stock.location_id == from_location.id
+            )
+            .with_for_update()
+        )
+
+        if not source_stock or source_stock.qty < data.quantity:
+            available = source_stock.qty if source_stock else 0
+            raise ValueError(
+                f"Недостаточно товара. Доступно: {available}"
+            )
+
+        if not to_location.allow_mixed:
+            other_stock = db.scalar(
+                select(Stock)
+                .where(
+                    Stock.location_id == to_location.id,
+                    Stock.item_id != item.id,
+                    Stock.qty > 0
+                )
+                .with_for_update()
+            )
+
+            if other_stock:
+                raise ValueError(
+                    "В целевой ячейке уже находится другой товар"
+                )
+
+        target_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.item_id == item.id,
+                Stock.location_id == to_location.id
+            )
+            .with_for_update()
+        )
+
+        source_stock.qty -= data.quantity
+
+        if target_stock:
+            target_stock.qty += data.quantity
+        else:
+            db.add(
+                Stock(
+                    item_id=item.id,
+                    location_id=to_location.id,
+                    qty=data.quantity
+                )
+            )
+
+        db.add(
+            Movement(
+                item_id=item.id,
+                location_id=from_location.id,
+                from_location_id=from_location.id,
+                to_location_id=to_location.id,
+                qty=data.quantity,
+                kind="transfer",
+                user_id=user.id
+            )
+        )
+
+        db.commit()
+
+        return {
+            "success": True,
+            "message": "Перемещение успешно выполнено",
+            "item": {
+                "sku": item.sku,
+                "name": item.name,
+                "barcode": item.barcode
+            },
+            "from_location": from_location.code,
+            "to_location": to_location.code,
+            "quantity": data.quantity,
+            "remaining_in_source": source_stock.qty
+        }
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+@app.post("/api/operations/dispatch")
+def api_dispatch_operation(
+    data: ApiDispatchRequest,
+    user: User = Depends(get_api_user),
+    db: Session = Depends(get_db)
+):
+    if not has_permission(user, "can_ship"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к отгрузке товаров"
+        )
+
+    barcode = data.barcode.strip()
+    location_code = data.location_code.strip()
+
+    if not barcode:
+        raise HTTPException(
+            status_code=400,
+            detail="Отсканируйте штрихкод товара"
+        )
+
+    if not location_code:
+        raise HTTPException(
+            status_code=400,
+            detail="Укажите ячейку отбора"
+        )
+
+    if data.quantity <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Количество должно быть больше нуля"
+        )
+
+    try:
+        item = db.scalar(
+            select(Item).where(Item.barcode == barcode)
+        )
+
+        if not item:
+            raise ValueError(
+                "Товар с таким штрихкодом не найден"
+            )
+
+        location = db.scalar(
+            select(Location)
+            .where(Location.code == location_code)
+            .with_for_update()
+        )
+
+        if not location:
+            raise ValueError(
+                "Ячейка не найдена"
+            )
+
+        validate_location(location, "out")
+
+        source_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.item_id == item.id,
+                Stock.location_id == location.id
+            )
+            .with_for_update()
+        )
+
+        if not source_stock or source_stock.qty < data.quantity:
+            available = source_stock.qty if source_stock else 0
+            raise ValueError(
+                f"Недостаточно товара. Доступно: {available}"
+            )
+
+        source_stock.qty -= data.quantity
+
+        db.add(
+            Movement(
+                item_id=item.id,
+                location_id=location.id,
+                from_location_id=location.id,
+                to_location_id=None,
+                qty=data.quantity,
+                kind="out",
+                user_id=user.id
+            )
+        )
+
+        db.commit()
+
+        return {
+            "success": True,
+            "message": "Отгрузка успешно выполнена",
+            "item": {
+                "sku": item.sku,
+                "name": item.name,
+                "barcode": item.barcode
+            },
+            "location": location.code,
+            "quantity": data.quantity,
+            "remaining_in_location": source_stock.qty
+        }
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+# Формирует общий контекст и возвращает HTML-шаблон.
 def page(request, name, context=None, status_code=200):
     data = {"request": request, "user": None}
     if context:
         data.update(context)
     return templates.TemplateResponse(name, data, status_code=status_code)
+
 
 # Проверяет, есть ли у пользователя необходимое разрешение.
 # Администратор имеет полный доступ ко всем разделам.
@@ -169,89 +1350,242 @@ def has_permission(user, permission):
 
     return bool(getattr(user, permission, False))
 
-# Проверяет доступность приложения; возвращает короткий ответ для проверки состояния сервера.
-@app.get("/health")
-def health():
-    return {"status": "ok"}
-
-# Открывает главную панель: проверяет авторизацию и загружает сводные показатели склада.
-
-# Открывает главную панель и показывает сводные показатели склада.
-@app.get("/", response_class=HTMLResponse)
-def home(request: Request, db: Session = Depends(get_db)):
-    # Проверяем авторизацию.
+# Страница управления стратегиями WMS.
+@app.get("/strategies", response_class=HTMLResponse)
+def strategies_page(
+    request: Request,
+    db: Session = Depends(get_db)
+):
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем право на просмотр остатков.
-    can_view_stock = has_permission(user, "can_view_stock")
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к настройкам стратегий WMS"
+        )
 
-    # Загружаем остатки только пользователям с соответствующим правом.
-    if can_view_stock:
-        stock_rows = db.scalars(
-            select(Stock)
-            .order_by(Stock.id.desc())
-            .limit(12)
-        ).all()
+    return page(
+        request,
+        "strategies.html",
+        {
+            "title": "Стратегии WMS",
+            "user": user
+        }
+    )
 
-        stock_lines = db.scalar(
-            select(func.count(Stock.id)).where(Stock.qty > 0)
-        ) or 0
-    else:
-        stock_rows = []
-        stock_lines = 0
+# Страница настройки стратегии Putaway.
+@app.get("/strategies/putaway", response_class=HTMLResponse)
+def putaway_page(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
 
-    # Формируем общие показатели склада.
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к настройкам стратегий WMS"
+        )
+
+    strategy = db.scalar(
+        select(WMSStrategy).where(WMSStrategy.name == "putaway")
+    )
+
+    return page(
+        request,
+        "putaway.html",
+        {
+            "title": "Putaway — размещение товара",
+            "strategy": strategy
+        }
+    )
+
+
+@app.post("/strategies/putaway")
+def save_putaway_settings(
+    request: Request,
+    is_enabled: bool = Form(False),
+    abc_enabled: bool = Form(False),
+    use_temporary_location: bool = Form(False),
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к настройкам стратегий WMS"
+        )
+
+    strategy = db.scalar(
+        select(WMSStrategy).where(WMSStrategy.name == "putaway")
+    )
+
+    if not strategy:
+        strategy = WMSStrategy(name="putaway")
+        db.add(strategy)
+
+    strategy.is_enabled = is_enabled
+    strategy.abc_enabled = abc_enabled
+    strategy.use_temporary_location = use_temporary_location
+
+    db.commit()
+
+    return RedirectResponse(
+        "/strategies/putaway",
+        status_code=303
+    )
+
+
+def validate_location(location, operation):
+    """
+    Проверяет, разрешено ли использовать ячейку
+    для конкретной складской операции.
+    """
+
+    if not location:
+        raise ValueError("Ячейка не найдена")
+
+    if not location.is_active:
+        raise ValueError(
+            f"Ячейка {location.code} неактивна"
+        )
+
+    location_type = location.location_type or "storage"
+
+    allowed_types = {
+        # Приём товара.
+        "in": {"storage", "receiving", "buffer"},
+
+        # Отгрузка товара.
+        "out": {"storage", "shipping", "buffer"},
+
+        # Откуда можно перемещать товар.
+        "transfer_from": {"storage", "receiving", "buffer", "shipping"},
+
+        # Куда можно перемещать товар.
+        "transfer_to": {"storage", "receiving", "buffer", "shipping"},
+
+        # Импорт начальных остатков.
+        "import": {"storage", "buffer"}
+    }
+
+    if operation not in allowed_types:
+        raise ValueError(
+            "Неизвестный тип складской операции"
+        )
+
+    # Особая виртуальная ячейка 9999.
+    # Разрешено смешанное хранение разных товаров.
+    # Проверка активности при этом сохраняется.
+    if location.code == "9999":
+        return
+
+    if location_type not in allowed_types[operation]:
+        raise ValueError(
+            f"Ячейка {location.code} имеет тип "
+            f"«{location_type}» и не подходит для этой операции"
+        )
+
+
+
+def validate_location_occupancy(db, location):
+    """
+    Проверяет, можно ли отключить смешанное хранение.
+    Если в ячейке несколько разных товаров, запрещает это.
+    """
+
+    item_count = db.scalar(
+        select(func.count(func.distinct(Stock.item_id)))
+        .where(
+            Stock.location_id == location.id,
+            Stock.qty > 0
+        )
+    ) or 0
+
+    if item_count > 1:
+        raise ValueError(
+            "Нельзя отключить смешанное хранение: "
+            "в ячейке находятся разные товары"
+        )
+
+
+# Проверяет доступность приложения.
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+# Открывает главную панель и показывает сводные показатели склада.
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    movements = db.execute(
+        select(Movement, User.username)
+        .outerjoin(User, Movement.user_id == User.id)
+        .order_by(
+            Movement.created_at.desc(),
+            Movement.id.desc()
+        )
+        .limit(20)
+    ).all()
+
     counts = {
         "items": db.scalar(select(func.count(Item.id))) or 0,
         "locations": db.scalar(select(func.count(Location.id))) or 0,
-        "stock_lines": stock_lines,
+        "stock_lines": db.scalar(
+            select(func.count(Stock.id)).where(Stock.qty > 0)
+        ) or 0,
     }
 
-    # Передаём данные главной странице.
     return templates.TemplateResponse(
         "dashboard.html",
         {
             "request": request,
             "user": user,
             "counts": counts,
-            "stock_rows": stock_rows
+            "movements": movements
         }
     )
 
 
-# Показывает список номенклатуры; при наличии поисковой строки фильтрует товары по артикулу и названию.
 # Открывает список номенклатуры и выполняет поиск по артикулу или названию.
-
-
-
 @app.get("/items", response_class=HTMLResponse)
 def items_page(
     request: Request,
-    q: str = "",
+    sku: str = "",
+    name: str = "",
+    barcode: str = "",
     category_id: int = None,
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем разрешение на просмотр номенклатуры.
     if not has_permission(user, "can_view_items"):
         raise HTTPException(status_code=403, detail="Нет доступа к номенклатуре")
 
-    # Получаем корневые категории.
     categories = db.scalars(
         select(ItemCategory)
         .where(ItemCategory.parent_id.is_(None))
         .order_by(ItemCategory.name)
     ).all()
 
-    # Определяем категории, которые нужно автоматически раскрыть.
     expanded_category_ids = set()
 
     if category_id is not None:
@@ -269,16 +1603,12 @@ def items_page(
             expanded_category_ids.add(parent_id)
             current_id = parent_id
 
-        
-                # Проверяем, существует ли выбранная категория.
         selected_category = db.get(ItemCategory, category_id)
 
         if selected_category is None:
             category_id = None
             expanded_category_ids.clear()
         else:
-            # Если у выбранной категории есть подкатегории,
-            # автоматически раскрываем её.
             has_children = db.scalar(
                 select(ItemCategory.id)
                 .where(ItemCategory.parent_id == category_id)
@@ -288,10 +1618,8 @@ def items_page(
             if has_children:
                 expanded_category_ids.add(category_id)
 
-    # Формируем запрос к товарам.
     stmt = select(Item).order_by(Item.sku)
 
-    # Если выбрана категория, учитываем также все её подкатегории.
     if category_id is not None:
         category_ids = set()
 
@@ -313,33 +1641,31 @@ def items_page(
 
         stmt = stmt.where(Item.category_id.in_(category_ids))
 
-    # Если введён поисковый запрос, ищем по артикулу и названию.
-    if q.strip():
-        pattern = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                Item.sku.ilike(pattern),
-                Item.name.ilike(pattern)
-            )
-        )
+    if sku.strip():
+        stmt = stmt.where(Item.sku.ilike(f"%{sku.strip()}%"))
 
-    # Получаем не более 500 записей.
+    if name.strip():
+        stmt = stmt.where(Item.name.ilike(f"%{name.strip()}%"))
+
+    if barcode.strip():
+        stmt = stmt.where(Item.barcode.ilike(f"%{barcode.strip()}%"))
+
     items = db.scalars(stmt.limit(500)).all()
 
-    # Передаём данные в HTML-шаблон.
     return templates.TemplateResponse(
         "items.html",
         {
             "request": request,
             "user": user,
             "items": items,
-            "q": q,
+            "sku": sku,
+            "name": name,
+            "barcode": barcode,
             "categories": categories,
             "selected_category_id": category_id,
             "expanded_category_ids": expanded_category_ids
         }
     )
-
 
 
 # ============================================================
@@ -454,9 +1780,10 @@ def delete_category(
     return RedirectResponse("/items", status_code=303)
 
 
+# ============================================================
+# Управление пользователями
+# ============================================================
 
-# Открывает страницу управления пользователями.
-# Доступ разрешён только администраторам и пользователям с соответствующим правом.
 @app.get("/users", response_class=HTMLResponse)
 def users_page(
     request: Request,
@@ -483,8 +1810,7 @@ def users_page(
         }
     )
 
-# Создаёт нового пользователя склада.
-# Пароль сохраняется в виде хеша, а разрешения берутся из формы.
+
 @app.post("/users/create")
 def create_user(
     request: Request,
@@ -528,8 +1854,6 @@ def create_user(
     return RedirectResponse("/users", status_code=303)
 
 
-# Изменяет разрешения и активность существующего пользователя.
-
 @app.post("/users/{user_id}/update")
 async def update_user(
     user_id: int,
@@ -544,14 +1868,11 @@ async def update_user(
     if not has_permission(user, "can_manage_users"):
         raise HTTPException(status_code=403, detail="Недостаточно прав")
 
-    # Находим пользователя, права которого изменяем.
     target_user = db.get(User, user_id)
 
     if not target_user:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
 
-    # Список всех настраиваемых разрешений.
-        # Список всех настраиваемых разрешений.
     permissions = [
         "can_view_items",
         "can_add_items",
@@ -570,10 +1891,8 @@ async def update_user(
         "can_manage_users"
     ]
 
-    # Получаем данные формы.
     form_data = await request.form()
 
-    # Сохраняем состояние каждого флажка.
     for permission in permissions:
         setattr(
             target_user,
@@ -581,32 +1900,27 @@ async def update_user(
             permission in form_data
         )
 
-    # Сохраняем статус активности.
     target_user.is_active = "is_active" in form_data
 
     db.commit()
 
     return RedirectResponse("/users", status_code=303)
 
+
 # ============================================================
 # Страница импорта и экспорта
 # ============================================================
-
-
-# Открывает страницу импорта и экспорта.
 
 @app.get("/import-export", response_class=HTMLResponse)
 def import_export_page(
     request: Request,
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию пользователя.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем, есть ли хотя бы одно доступное действие импорта.
     can_open_import = (
         has_permission(user, "can_import_items")
         or has_permission(user, "can_import_locations")
@@ -620,7 +1934,6 @@ def import_export_page(
             detail="Нет доступа к импорту и экспорту"
         )
 
-    # Открываем страницу импорта и экспорта.
     return templates.TemplateResponse(
         "import_export.html",
         {
@@ -628,10 +1941,6 @@ def import_export_page(
             "user": user
         }
     )
-
-
-
-
 
 
 # ============================================================
@@ -644,26 +1953,17 @@ def import_items(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-            # Проверяем авторизацию.
-    user = current_user(request, db)
-
-    if not user:
-        return RedirectResponse("/login", status_code=303)
-
-    # Проверяем разрешение на импорт номенклатуры.
     if not has_permission(user, "can_import_items"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к импорту номенклатуры"
         )
 
-    # Проверяем расширение файла.
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         return templates.TemplateResponse(
             "import_export.html",
@@ -675,7 +1975,6 @@ def import_items(
         )
 
     try:
-        # Открываем Excel-файл.
         workbook = load_workbook(
             file.file,
             read_only=True,
@@ -683,7 +1982,6 @@ def import_items(
         )
         sheet = workbook.active
 
-        # Проверяем заголовки Excel.
         headers = next(
             sheet.iter_rows(
                 min_row=1,
@@ -714,20 +2012,12 @@ def import_items(
                 }
             )
 
-        # Список данных из Excel.
         rows_data = []
-
-        # Множества для проверки повторов.
         seen_skus = set()
         seen_barcodes = {}
-
-        # Счётчик повторных артикулов.
         skipped = 0
-
-        # Список ошибок.
         errors = []
 
-        # Читаем строки Excel.
         for row_number, row in enumerate(
             sheet.iter_rows(
                 min_row=2,
@@ -740,32 +2030,27 @@ def import_items(
             name = str(row[1]).strip() if row[1] is not None else ""
             barcode = str(row[2]).strip() if row[2] is not None else ""
 
-            # Пропускаем пустые строки.
             if not sku and not name and not barcode:
                 continue
 
-            # Проверяем обязательные поля.
             if not sku or not name:
                 errors.append(
                     f"Строка {row_number}: не заполнен артикул или наименование"
                 )
                 continue
 
-            # Проверяем длину полей.
             if len(sku) > 100 or len(name) > 300 or len(barcode) > 100:
                 errors.append(
                     f"Строка {row_number}: превышена допустимая длина поля"
                 )
                 continue
 
-            # Проверяем повторение артикула в файле.
             if sku in seen_skus:
                 skipped += 1
                 continue
 
             seen_skus.add(sku)
 
-            # Проверяем повторение штрихкода в файле.
             if barcode:
                 if barcode in seen_barcodes:
                     errors.append(
@@ -777,7 +2062,6 @@ def import_items(
 
                 seen_barcodes[barcode] = sku
 
-            # Сохраняем строку для дальнейшей обработки.
             rows_data.append({
                 "sku": sku,
                 "name": name,
@@ -786,7 +2070,6 @@ def import_items(
 
         workbook.close()
 
-        # Если есть ошибки — отменяем импорт.
         if errors:
             result = (
                 "Импорт отменён. Обнаружены ошибки:\n"
@@ -794,7 +2077,6 @@ def import_items(
             )
 
         else:
-            # Получаем существующие товары из базы.
             skus = [row["sku"] for row in rows_data]
 
             existing_items = []
@@ -804,13 +2086,11 @@ def import_items(
                     select(Item).where(Item.sku.in_(skus))
                 ).all()
 
-            # Создаём словарь: артикул -> товар.
             existing_by_sku = {
                 item.sku: item
                 for item in existing_items
             }
 
-            # Получаем штрихкоды, которые уже есть в базе.
             barcodes = [
                 row["barcode"]
                 for row in rows_data
@@ -829,7 +2109,6 @@ def import_items(
                     for item in existing_barcodes
                 }
 
-            # Проверяем, не занят ли штрихкод другим товаром.
             for row in rows_data:
                 barcode = row["barcode"]
                 sku = row["sku"]
@@ -843,7 +2122,6 @@ def import_items(
                             f"уже принадлежит артикулу {owner_sku}"
                         )
 
-            # При наличии ошибок ничего не сохраняем.
             if errors:
                 result = (
                     "Импорт отменён. Обнаружены ошибки:\n"
@@ -851,11 +2129,9 @@ def import_items(
                 )
 
             else:
-                # Счётчики результатов.
                 added = 0
                 updated = 0
 
-                # Обрабатываем товары из Excel.
                 for row in rows_data:
                     sku = row["sku"]
                     name = row["name"]
@@ -864,14 +2140,11 @@ def import_items(
                     existing_item = existing_by_sku.get(sku)
 
                     if existing_item:
-                        # Обновляем только непустой штрихкод.
-                        # Артикул и наименование не меняем.
                         if barcode and existing_item.barcode != barcode:
                             existing_item.barcode = barcode
                             updated += 1
 
                     else:
-                        # Добавляем новый товар.
                         db.add(
                             Item(
                                 sku=sku,
@@ -881,10 +2154,8 @@ def import_items(
                         )
                         added += 1
 
-                # Сохраняем изменения.
                 db.commit()
 
-                # Формируем результат импорта.
                 result = (
                     f"Импорт завершён.\n"
                     f"Добавлено новых товаров: {added}.\n"
@@ -909,9 +2180,6 @@ def import_items(
     )
 
 
-
-
-
 # ============================================================
 # Импорт структуры склада из Excel
 # ============================================================
@@ -922,13 +2190,11 @@ def import_locations(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем разрешение на импорт структуры ячеек.
     if not has_permission(user, "can_import_locations"):
         raise HTTPException(
             status_code=403,
@@ -938,13 +2204,11 @@ def import_locations(
     workbook = None
 
     try:
-        # Проверяем расширение файла.
         if not file.filename or not file.filename.lower().endswith(".xlsx"):
             raise ValueError(
                 "Загрузите файл Excel с расширением .xlsx"
             )
 
-        # Открываем Excel-файл.
         workbook = load_workbook(
             file.file,
             read_only=True,
@@ -953,7 +2217,6 @@ def import_locations(
 
         sheet = workbook.active
 
-        # Безопасно читаем первую строку с заголовками.
         header_row = next(
             sheet.iter_rows(
                 min_row=1,
@@ -978,7 +2241,6 @@ def import_locations(
                 "Стеллаж, Секция, Уровень, Ячейка"
             )
 
-        # Сначала проверяем весь файл.
         rows = []
         errors = []
 
@@ -990,7 +2252,6 @@ def import_locations(
             ),
             start=2
         ):
-            # Пропускаем полностью пустые строки.
             if not any(value is not None for value in row):
                 continue
 
@@ -1020,7 +2281,6 @@ def import_locations(
                     f"Строка {row_number}: нужны целые числа от 1 до 999"
                 )
 
-        # Если есть ошибки, ничего не записываем.
         if errors:
             result = (
                 "Импорт отменён. Обнаружены ошибки:\n"
@@ -1031,7 +2291,6 @@ def import_locations(
             result = "Импорт отменён: в файле нет данных для загрузки."
 
         else:
-            # Убираем повторяющиеся строки.
             unique_rows = list(dict.fromkeys(
                 tuple(row) for row in rows
             ))
@@ -1041,14 +2300,12 @@ def import_locations(
             created_levels = 0
             created_cells = 0
 
-            # Получаем существующие адреса.
             existing_codes = set(
                 db.scalars(
                     select(Location.code)
                 ).all()
             )
 
-            # Создаём недостающие элементы структуры.
             for (
                 rack_number,
                 section_number,
@@ -1056,7 +2313,6 @@ def import_locations(
                 cell_number
             ) in unique_rows:
 
-                # Ищем стеллаж.
                 rack = db.scalar(
                     select(Rack).where(
                         Rack.number == rack_number
@@ -1072,7 +2328,6 @@ def import_locations(
                     db.flush()
                     created_racks += 1
 
-                # Ищем секцию.
                 section = db.scalar(
                     select(Section).where(
                         Section.rack_id == rack.id,
@@ -1089,7 +2344,6 @@ def import_locations(
                     db.flush()
                     created_sections += 1
 
-                # Ищем уровень.
                 level = db.scalar(
                     select(Level).where(
                         Level.section_id == section.id,
@@ -1106,7 +2360,6 @@ def import_locations(
                     db.flush()
                     created_levels += 1
 
-                # Формируем полный адрес ячейки.
                 code = (
                     f"{rack_number:02d}-"
                     f"{section_number:02d}-"
@@ -1114,7 +2367,6 @@ def import_locations(
                     f"{cell_number}"
                 )
 
-                # Создаём только отсутствующие ячейки.
                 if code not in existing_codes:
                     db.add(
                         Location(
@@ -1126,7 +2378,6 @@ def import_locations(
                     existing_codes.add(code)
                     created_cells += 1
 
-            # Сохраняем весь импорт одной транзакцией.
             db.commit()
 
             result = (
@@ -1157,11 +2408,9 @@ def import_locations(
     )
 
 
-
 # ============================================================
 # Импорт остатков из Excel
 # ============================================================
-
 
 @app.post("/import/stock", response_class=HTMLResponse)
 def import_stock(
@@ -1169,12 +2418,11 @@ def import_stock(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию.
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-# Проверяем право на импорт остатков.
     if not has_permission(user, "can_import_stock"):
         raise HTTPException(
             status_code=403,
@@ -1184,15 +2432,12 @@ def import_stock(
     result = ""
 
     try:
-        # Проверяем расширение файла.
         if not file.filename or not file.filename.lower().endswith(".xlsx"):
             raise ValueError("Нужен файл Excel с расширением .xlsx.")
 
-        # Открываем Excel.
         workbook = load_workbook(file.file, data_only=True)
         sheet = workbook.active
 
-        # Читаем заголовки.
         headers = [
             str(cell.value).strip() if cell.value is not None else ""
             for cell in sheet[1]
@@ -1211,7 +2456,6 @@ def import_stock(
                 "Нужны: Артикул, Наименование, Адрес, Количество."
             )
 
-        # Получаем все строки файла.
         rows_data = []
 
         for row_number, row in enumerate(
@@ -1222,7 +2466,6 @@ def import_stock(
             name = str(row[1]).strip() if row[1] is not None else ""
             address = str(row[2]).strip() if row[2] is not None else ""
 
-            # Полностью пустые строки пропускаем.
             if not sku and not name and not address and row[3] is None:
                 continue
 
@@ -1270,10 +2513,8 @@ def import_stock(
         if not rows_data:
             raise ValueError("В Excel нет данных для импорта.")
 
-        # Запоминаем товары, указанные для каждого адреса.
         used_addresses = {}
 
-        # Проверяем товары и адреса.
         for data in rows_data:
             item = db.scalar(
                 select(Item).where(Item.sku == data["sku"])
@@ -1297,12 +2538,10 @@ def import_stock(
                     f"адрес {data['address']} не найден."
                 )
 
-            # 9999 всегда разрешает смешанное хранение.
             allow_mixed = (
                 location.allow_mixed or location.code == "9999"
             )
 
-            # Проверяем повторение адреса в Excel.
             address_items = used_addresses.setdefault(
                 location.id, set()
             )
@@ -1323,7 +2562,6 @@ def import_stock(
 
             address_items.add(item.id)
 
-            # Проверяем существующие остатки.
             if not allow_mixed:
                 occupied = db.scalar(
                     select(Stock)
@@ -1340,7 +2578,6 @@ def import_stock(
                         f"ячейка {data['address']} уже занята."
                     )
 
-            # Ищем остаток именно этого товара в этой ячейке.
             existing_stock = db.scalar(
                 select(Stock)
                 .where(
@@ -1354,7 +2591,6 @@ def import_stock(
             data["location_id"] = location.id
             data["existing_stock"] = existing_stock
 
-        # Записываем остатки только после проверки всех строк.
         for data in rows_data:
             existing_stock = data["existing_stock"]
 
@@ -1369,7 +2605,6 @@ def import_stock(
                     )
                 )
 
-            # Записываем движение товара.
             db.add(
                 Movement(
                     item_id=data["item_id"],
@@ -1382,7 +2617,6 @@ def import_stock(
                 )
             )
 
-        # Сохраняем весь импорт одной транзакцией.
         db.commit()
 
         result = (
@@ -1409,11 +2643,9 @@ def import_stock(
     )
 
 
-
-# Создаёт новую позицию номенклатуры после проверки обязательных полей и уникальности артикула.
-
-
-# Создаёт новую номенклатуру.
+# ============================================================
+# Создание и редактирование номенклатуры
+# ============================================================
 
 @app.post("/items")
 def create_item(
@@ -1424,43 +2656,36 @@ def create_item(
     category_id: str = Form(""),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию пользователя.
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем право на добавление номенклатуры.
     if not has_permission(user, "can_add_items"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к добавлению номенклатуры"
         )
 
-    # Убираем лишние пробелы.
     sku = sku.strip()
     name = name.strip()
     barcode = barcode.strip() or None
 
-    # Проверяем обязательные поля.
     if not sku or not name:
         raise HTTPException(400, "Укажите артикул и наименование")
 
-    # Преобразуем категорию в число или None.
     category_id_value = int(category_id) if category_id.strip() else None
 
-    # Проверяем существование выбранной категории.
     if category_id_value is not None:
         category = db.get(ItemCategory, category_id_value)
 
         if not category:
             raise HTTPException(400, "Выбранная категория не найдена")
 
-    # Проверяем уникальность артикула.
     existing = db.scalar(select(Item).where(Item.sku == sku))
     if existing:
         raise HTTPException(400, "Товар с таким артикулом уже существует")
 
-    # Проверяем уникальность штрихкода.
     if barcode:
         existing_barcode = db.scalar(
             select(Item).where(Item.barcode == barcode)
@@ -1468,7 +2693,6 @@ def create_item(
         if existing_barcode:
             raise HTTPException(400, "Такой штрихкод уже используется")
 
-    # Создаём товар.
     db.add(Item(
         sku=sku,
         name=name,
@@ -1480,9 +2704,6 @@ def create_item(
     return RedirectResponse("/items", status_code=303)
 
 
-
-# Обновляет артикул, наименование и штрихкод существующего товара.
-
 @app.post("/items/{item_id}/edit")
 def edit_item(
     item_id: int,
@@ -1493,43 +2714,36 @@ def edit_item(
     category_id: str = Form(""),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию пользователя.
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем право на редактирование номенклатуры.
     if not has_permission(user, "can_edit_items"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к редактированию номенклатуры"
         )
 
-    # Убираем лишние пробелы.
     sku = sku.strip()
     name = name.strip()
     barcode = barcode.strip() or None
 
-    # Проверяем обязательные поля.
     if not sku or not name:
         raise HTTPException(400, "Укажите артикул и наименование")
 
-    # Находим товар.
     item = db.get(Item, item_id)
     if not item:
         raise HTTPException(404, "Товар не найден")
 
-    # Преобразуем категорию в число или None.
     category_id_value = int(category_id) if category_id.strip() else None
 
-    # Проверяем существование выбранной категории.
     if category_id_value is not None:
         category = db.get(ItemCategory, category_id_value)
 
         if not category:
             raise HTTPException(400, "Выбранная категория не найдена")
 
-    # Проверяем, не занят ли артикул другим товаром.
     existing = db.scalar(
         select(Item).where(
             Item.sku == sku,
@@ -1540,7 +2754,6 @@ def edit_item(
     if existing:
         raise HTTPException(400, "Такой артикул уже используется")
 
-    # Проверяем, не занят ли штрихкод другим товаром.
     if barcode:
         existing_barcode = db.scalar(
             select(Item).where(
@@ -1552,7 +2765,6 @@ def edit_item(
         if existing_barcode:
             raise HTTPException(400, "Такой штрихкод уже используется")
 
-    # Сохраняем изменения.
     item.sku = sku
     item.name = name
     item.barcode = barcode
@@ -1563,68 +2775,168 @@ def edit_item(
     return RedirectResponse("/items", status_code=303)
 
 
+# ============================================================
+# Создание структуры склада
+# ============================================================
 
-# Создаёт стеллаж и заданное количество секций внутри него.
+# Создаёт диапазон стеллажей и заданное количество секций в каждом новом стеллаже.
 @app.post("/racks/create")
 def create_rack(
     request: Request,
-    number: int = Form(...),
+    number_from: int = Form(...),
+    number_to: int = Form(...),
     sections_count: int = Form(10),
     db: Session = Depends(get_db)
 ):
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-        # Проверяем разрешение на создание структуры склада.
     if not has_permission(user, "can_create_locations"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к созданию ячеек"
         )
 
-    if number < 1 or sections_count < 1:
-        raise HTTPException(400, "Номер и количество секций должны быть больше нуля")
+    if not (
+        1 <= number_from <= 999
+        and 1 <= number_to <= 999
+        and number_from <= number_to
+        and 1 <= sections_count <= 999
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Укажите корректный диапазон стеллажей и количество секций от 1 до 999"
+        )
 
-    existing = db.scalar(
-        select(Rack).where(Rack.number == number)
-    )
-    if existing:
-        raise HTTPException(400, "Стеллаж с таким номером уже существует")
+    created = 0
 
-    rack = Rack(number=number, name=f"{number:02d}")
-    db.add(rack)
-    db.flush()
+    for rack_number in range(number_from, number_to + 1):
+        existing = db.scalar(
+            select(Rack).where(Rack.number == rack_number)
+        )
 
-    for section_number in range(1, sections_count + 1):
-        db.add(Section(rack_id=rack.id, number=section_number))
+        # Существующие стеллажи не изменяем.
+        if existing:
+            continue
+
+        rack = Rack(
+            number=rack_number,
+            name=f"{rack_number:02d}"
+        )
+        db.add(rack)
+        db.flush()
+
+        for section_number in range(1, sections_count + 1):
+            db.add(
+                Section(
+                    rack_id=rack.id,
+                    number=section_number
+                )
+            )
+
+        created += 1
 
     db.commit()
 
-    return RedirectResponse("/locations", status_code=303)
-# Создаёт недостающие уровни в выбранной секции, не дублируя уже существующие номера.
+    return RedirectResponse(
+    "/addresses",
+    status_code=303
+)
+
+@app.post("/racks/{rack_id}/sections/create")
+def create_section(
+    rack_id: int,
+    request: Request,
+    section_number: int = Form(...),
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_create_locations"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к созданию ячеек"
+        )
+
+    rack = db.get(Rack, rack_id)
+
+    if not rack:
+        raise HTTPException(
+            status_code=404,
+            detail="Стеллаж не найден"
+        )
+
+    if not 1 <= section_number <= 999:
+        raise HTTPException(
+            status_code=400,
+            detail="Номер секции должен быть от 1 до 999"
+        )
+
+    existing = db.scalar(
+        select(Section).where(
+            Section.rack_id == rack_id,
+            Section.number == section_number
+        )
+    )
+
+    if existing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Секция {section_number:02d} уже существует"
+        )
+
+    section = Section(
+        rack_id=rack_id,
+        number=section_number
+    )
+
+    db.add(section)
+    db.commit()
+
+    return RedirectResponse(
+        "/addresses",
+        status_code=303
+    )
+
+
+# Создаёт диапазон уровней в выбранной секции.
+# Уже существующие уровни не дублируются и не удаляются.
 @app.post("/sections/{section_id}/levels/create")
 def create_levels(
     section_id: int,
     request: Request,
-    levels_count: int = Form(...),
+    level_from: int = Form(...),
+    level_to: int = Form(...),
     db: Session = Depends(get_db)
 ):
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-        # Проверяем разрешение на создание уровней и ячеек.
     if not has_permission(user, "can_create_locations"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к созданию ячеек"
         )
 
-    if levels_count < 1:
-        raise HTTPException(400, "Количество уровней должно быть больше нуля")
+    if not (
+        1 <= level_from <= 999
+        and 1 <= level_to <= 999
+        and level_from <= level_to
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Укажите корректный диапазон уровней от 1 до 999"
+        )
 
     section = db.get(Section, section_id)
+
     if not section:
         raise HTTPException(404, "Секция не найдена")
 
@@ -1634,13 +2946,84 @@ def create_levels(
         ).all()
     )
 
-    for number in range(1, levels_count + 1):
+    created = 0
+
+    for number in range(level_from, level_to + 1):
         if number not in existing_numbers:
-            db.add(Level(section_id=section_id, number=number))
+            db.add(
+                Level(
+                    section_id=section_id,
+                    number=number
+                )
+            )
+            created += 1
 
     db.commit()
 
-    return RedirectResponse("/locations", status_code=303)
+    return RedirectResponse(
+        "/addresses",
+        status_code=303
+    )
+
+@app.post("/racks/{rack_id}/levels/create")
+def create_level_for_all_sections(
+    rack_id: int,
+    request: Request,
+    level_number: int = Form(...),
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_create_locations"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к созданию ячеек"
+        )
+
+    if not 1 <= level_number <= 999:
+        raise HTTPException(
+            status_code=400,
+            detail="Номер уровня должен быть от 1 до 999"
+        )
+
+    rack = db.get(Rack, rack_id)
+
+    if not rack:
+        raise HTTPException(404, "Стеллаж не найден")
+
+    rack_sections = db.scalars(
+        select(Section).where(Section.rack_id == rack_id)
+    ).all()
+
+    created = 0
+
+    for section in rack_sections:
+        existing = db.scalar(
+            select(Level.id).where(
+                Level.section_id == section.id,
+                Level.number == level_number
+            )
+        )
+
+        if not existing:
+            db.add(
+                Level(
+                    section_id=section.id,
+                    number=level_number
+                )
+            )
+            created += 1
+
+    db.commit()
+
+    return RedirectResponse(
+        "/addresses",
+        status_code=303
+    )
+
 
 # Создаёт ячейки выбранного уровня с адресами вида стеллаж-секция-уровень-ячейка.
 @app.post("/levels/{level_id}/locations/create")
@@ -1651,10 +3034,10 @@ def create_level_locations(
     db: Session = Depends(get_db)
 ):
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-        # Проверяем разрешение на создание ячеек.
     if not has_permission(user, "can_create_locations"):
         raise HTTPException(
             status_code=403,
@@ -1675,12 +3058,6 @@ def create_level_locations(
         db.scalars(select(Location.code)).all()
     )
 
-    existing_cells = set(
-        db.scalars(
-            select(Location.code).where(Location.level_id == level_id)
-        ).all()
-    )
-
     for cell_number in range(1, cells_count + 1):
         code = (
             f"{rack.number:02d}-"
@@ -1690,14 +3067,18 @@ def create_level_locations(
         )
 
         if code not in existing_codes:
-            db.add(Location(code=code, level_id=level_id))
+            db.add(Location(code=code, level_id=level.id))
 
     db.commit()
 
-    return RedirectResponse("/locations", status_code=303)
-    
+    return RedirectResponse(
+    "/addresses",
+    status_code=303
+)
 
-# Массово создаёт структуру склада: стеллажи, секции, уровни и ячейки. Уже существующие элементы сохраняются.
+
+# Массово создаёт структуру склада: стеллажи, секции, уровни и ячейки.
+# Уже существующие элементы сохраняются.
 @app.post("/locations/generate-structure")
 def generate_structure(
     request: Request,
@@ -1708,17 +3089,15 @@ def generate_structure(
     db: Session = Depends(get_db)
 ):
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-        # Проверяем разрешение на массовое создание структуры склада.
     if not has_permission(user, "can_create_locations"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к созданию ячеек"
         )
-
-    
 
     if not all([
         1 <= racks_count <= 999,
@@ -1802,112 +3181,62 @@ def generate_structure(
         status_code=303
     )
 
-# Показывает адреса ячеек в табличном виде и применяет фильтры по стеллажу, секции, уровню и поисковой строке.
 
-
+# ============================================================
+# Адреса складских ячеек
+# ============================================================
 
 @app.get("/addresses", response_class=HTMLResponse)
 def addresses_page(
     request: Request,
-    rack_id: str = "",
-    section_id: str = "",
-    level_id: str = "",
-    q: str = "",
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем разрешение на просмотр адресов.
     if not has_permission(user, "can_view_addresses"):
         raise HTTPException(
             status_code=403,
-            detail="Нет доступа к адресам склада"
+            detail="Нет доступа к созданию ячеек"
         )
 
-    # Преобразуем параметры фильтров в целые числа.
-    rack_filter = int(rack_id) if rack_id.isdigit() else None
-    section_filter = int(section_id) if section_id.isdigit() else None
-    level_filter = int(level_id) if level_id.isdigit() else None
-
-    # Формируем запрос списка адресов.
-    # outerjoin позволяет находить отдельные ячейки,
-    # которые не привязаны к стеллажам и уровням.
-    query = (
-        select(
-            Location.id,
-            Location.code,
-            Location.allow_mixed,
-            Rack.number.label("rack_number"),
-            Section.number.label("section_number"),
-            Level.number.label("level_number")
-        )
-        .outerjoin(Location.level)
-        .outerjoin(Level.section)
-        .outerjoin(Section.rack)
-    )
-
-    # Фильтр по стеллажу.
-    if rack_filter is not None:
-        query = query.where(Rack.id == rack_filter)
-
-    # Фильтр по секции.
-    if section_filter is not None:
-        query = query.where(Section.id == section_filter)
-
-    # Фильтр по уровню.
-    if level_filter is not None:
-        query = query.where(Level.id == level_filter)
-
-    # Поиск по адресу с поддержкой символа *.
-    if q.strip():
-        search_pattern = q.strip().replace("*", "%")
-
-        if "*" not in q:
-            search_pattern = f"%{search_pattern}%"
-
-        query = query.where(Location.code.ilike(search_pattern))
-
-    # Получаем адреса.
-    addresses = db.execute(
-        query.order_by(
-            Rack.number,
-            Section.number,
-            Level.number,
-            Location.code
-        )
-    ).all()
-
-    # Загружаем данные для выпадающих фильтров.
     racks = db.scalars(
         select(Rack).order_by(Rack.number)
     ).all()
 
     sections = db.scalars(
-        select(Section).order_by(Section.rack_id, Section.number)
+        select(Section).order_by(
+            Section.rack_id,
+            Section.number
+        )
     ).all()
 
     levels = db.scalars(
-        select(Level).order_by(Level.section_id, Level.number)
+        select(Level).order_by(
+            Level.section_id,
+            Level.number
+        )
     ).all()
 
-    return templates.TemplateResponse("addresses.html", {
-        "request": request,
-        "user": user,
-        "addresses": addresses,
-        "racks": racks,
-        "sections": sections,
-        "levels": levels,
-        "rack_id": rack_filter,
-        "section_id": section_filter,
-        "level_id": level_filter,
-        "q": q
-    })
+    all_locations = db.scalars(
+        select(Location)
+        .where(Location.level_id.is_not(None))
+        .order_by(Location.code)
+    ).all()
 
-
+    return templates.TemplateResponse(
+        "addresses.html",
+        {
+            "request": request,
+            "user": user,
+            "racks": racks,
+            "sections": sections,
+            "levels": levels,
+            "all_locations": all_locations
+        }
+    )
 
 # Изменяет настройку смешанного хранения ячейки.
 @app.post("/locations/{location_id}/mixed")
@@ -1917,27 +3246,23 @@ def change_location_mixed(
     allow_mixed: str = Form(...),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем разрешение на изменение настроек ячеек.
     if not has_permission(user, "can_create_locations"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к настройкам ячеек"
         )
 
-    # Проверяем переданное значение.
     if allow_mixed not in ("true", "false"):
         raise HTTPException(
             status_code=400,
             detail="Некорректное значение настройки"
         )
 
-    # Находим ячейку.
     location = db.get(Location, location_id)
 
     if not location:
@@ -1946,7 +3271,6 @@ def change_location_mixed(
             detail="Ячейка не найдена"
         )
 
-    # Для виртуальной ячейки 9999 смешанное хранение обязательно.
     if location.code == "9999" and allow_mixed == "false":
         raise HTTPException(
             status_code=400,
@@ -1964,19 +3288,28 @@ def change_location_mixed(
     return RedirectResponse("/addresses", status_code=303)
 
 
+# ============================================================
+# Структура склада
+# ============================================================
 
-# Открывает страницу построения структуры склада и загружает существующие стеллажи, секции, уровни и ячейки.
 @app.get("/locations", response_class=HTMLResponse)
 def locations_page(
     request: Request,
     created: int = 0,
+    q: str = "",
+    rack_id: str = "",
+    section_id: str = "",
+    level_number: str = "",
+    storage_type: str = "",
+    location_type: str = "",
+    active_status: str = "",
     db: Session = Depends(get_db)
 ):
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-        # Проверяем разрешение на просмотр структуры склада.
     if not has_permission(user, "can_view_structure"):
         raise HTTPException(
             status_code=403,
@@ -1995,8 +3328,75 @@ def locations_page(
         select(Level).order_by(Level.section_id, Level.number)
     ).all()
 
+    level_numbers = db.scalars(
+        select(Level.number)
+        .distinct()
+        .order_by(Level.number)
+    ).all()
+
+    all_count = db.scalar(
+        select(func.count(Location.id))
+    ) or 0
+
+    stmt = (
+        select(Location)
+        .outerjoin(Level, Location.level_id == Level.id)
+        .outerjoin(Section, Level.section_id == Section.id)
+        .outerjoin(Rack, Section.rack_id == Rack.id)
+    )
+
+    if q.strip():
+        stmt = stmt.where(
+            Location.code.ilike(f"%{q.strip()}%")
+        )
+
+    if rack_id.strip():
+        rack_value = rack_id.strip().lstrip("0") or "0"
+
+        if rack_value.isdigit():
+            stmt = stmt.where(
+                Rack.number == int(rack_value)
+            )
+
+    if section_id.strip():
+        section_value = section_id.strip().lstrip("0") or "0"
+
+        if section_value.isdigit():
+            stmt = stmt.where(
+                Section.number == int(section_value)
+            )
+
+    if level_number.strip():
+        level_value = level_number.strip().lstrip("0") or "0"
+
+        if level_value.isdigit():
+            stmt = stmt.where(
+                Level.number == int(level_value)
+            )
+
+    if storage_type == "mixed":
+        stmt = stmt.where(Location.allow_mixed.is_(True))
+    elif storage_type == "single":
+        stmt = stmt.where(Location.allow_mixed.is_(False))
+
+    if location_type.strip():
+        stmt = stmt.where(
+            Location.location_type == location_type
+        )
+
+    if active_status == "active":
+        stmt = stmt.where(Location.is_active.is_(True))
+    elif active_status == "inactive":
+        stmt = stmt.where(Location.is_active.is_(False))
+
     locations = db.scalars(
-        select(Location).order_by(Location.code)
+        stmt.order_by(Location.code)
+    ).all()
+
+    all_locations = db.scalars(
+        select(Location)
+        .where(Location.level_id.is_not(None))
+        .order_by(Location.code)
     ).all()
 
     return templates.TemplateResponse("locations.html", {
@@ -2005,10 +3405,250 @@ def locations_page(
         "racks": racks,
         "sections": sections,
         "levels": levels,
+        "level_numbers": level_numbers,
         "locations": locations,
+        "all_locations": all_locations,
         "total_count": len(locations),
-        "created": created
+        "all_count": all_count,
+        "created": created,
+        "q": q,
+        "selected_rack_id": rack_id,
+        "selected_section_id": section_id,
+        "selected_level_number": level_number,
+        "selected_storage_type": storage_type,
+        "selected_location_type": location_type,
+        "selected_active_status": active_status
     })
+
+@app.get("/locations/{location_id}", response_class=HTMLResponse)
+def location_detail_page(
+    location_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_view_structure"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к структуре склада"
+        )
+
+    # Получаем ячейку.
+    location = db.get(Location, location_id)
+
+    if not location:
+        raise HTTPException(
+            status_code=404,
+            detail="Ячейка не найдена"
+        )
+
+    # Получаем расположение ячейки в структуре склада.
+    structure = db.execute(
+        select(
+            Rack.number,
+            Section.number,
+            Level.number
+        )
+        .select_from(Location)
+        .outerjoin(Level, Location.level_id == Level.id)
+        .outerjoin(Section, Level.section_id == Section.id)
+        .outerjoin(Rack, Section.rack_id == Rack.id)
+        .where(Location.id == location_id)
+    ).first()
+
+    rack_number = structure[0] if structure else None
+    section_number = structure[1] if structure else None
+    level_number = structure[2] if structure else None
+
+    # Получаем остатки товаров в ячейке.
+    stock_rows = []
+
+    if has_permission(user, "can_view_stock"):
+        stock_rows = db.execute(
+            select(Stock, Item)
+            .join(Item, Stock.item_id == Item.id)
+            .where(Stock.location_id == location_id)
+            .order_by(Item.sku)
+        ).all()
+
+    # Получаем историю операций с этой ячейкой.
+    movement_rows = []
+
+    if has_permission(user, "can_view_history"):
+        movement_rows = db.execute(
+            select(Movement, Item)
+            .join(Item, Movement.item_id == Item.id)
+            .where(
+                or_(
+                    Movement.location_id == location_id,
+                    Movement.from_location_id == location_id,
+                    Movement.to_location_id == location_id
+                )
+            )
+            .order_by(Movement.created_at.desc())
+            .limit(100)
+        ).all()
+
+    return templates.TemplateResponse("location_detail.html", {
+        "request": request,
+        "user": user,
+        "location": location,
+        "rack_number": rack_number,
+        "section_number": section_number,
+        "level_number": level_number,
+        "stock_rows": stock_rows,
+        "movement_rows": movement_rows,
+        "can_view_stock": has_permission(user, "can_view_stock"),
+        "can_view_history": has_permission(user, "can_view_history"),
+        "can_edit_location": has_permission(user, "can_create_locations")
+    })
+
+
+@app.post("/locations/{location_id}/update")
+def update_location(
+    location_id: int,
+    request: Request,
+    code: str = Form(...),
+    location_type: str = Form("storage"),
+    zone: str = Form(""),
+    max_weight_kg: str = Form(""),
+    width_cm: str = Form(""),
+    height_cm: str = Form(""),
+    length_cm: str = Form(""),
+    allow_mixed: bool = Form(False),
+    is_active: bool = Form(False),
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_create_locations"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к настройкам ячеек"
+        )
+
+    location = db.get(Location, location_id)
+
+    if not location:
+        raise HTTPException(
+            status_code=404,
+            detail="Ячейка не найдена"
+        )
+
+    code = code.strip()
+
+    if not code:
+        raise HTTPException(
+            status_code=400,
+            detail="Код ячейки не может быть пустым"
+        )
+
+    existing = db.scalar(
+        select(Location).where(
+            Location.code == code,
+            Location.id != location_id
+        )
+    )
+
+    if existing:
+        raise HTTPException(
+            status_code=400,
+            detail="Ячейка с таким кодом уже существует"
+        )
+
+    allowed_types = {
+        "storage",
+        "receiving",
+        "shipping",
+        "buffer"
+    }
+
+    if location_type not in allowed_types:
+        raise HTTPException(
+            status_code=400,
+            detail="Некорректный тип ячейки"
+        )
+
+    occupied = db.scalar(
+        select(Stock).where(
+            Stock.location_id == location.id,
+            Stock.qty > 0
+        ).limit(1)
+    )
+
+    if not is_active and occupied:
+        raise HTTPException(
+            status_code=400,
+            detail="Нельзя отключить ячейку, в которой есть товар"
+        )
+
+    def parse_optional_number(value, field_name):
+        value = value.strip().replace(",", ".")
+
+        if not value:
+            return None
+
+        try:
+            number = float(value)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Некорректное значение поля: {field_name}"
+            )
+
+        if number <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Значение поля «{field_name}» "
+                    "должно быть больше нуля"
+                )
+            )
+
+        return number
+
+    location.code = code
+    location.location_type = location_type
+    location.zone = zone.strip() or None
+
+    location.max_weight_kg = parse_optional_number(
+        max_weight_kg,
+        "Максимальный вес"
+    )
+
+    location.width_cm = parse_optional_number(
+        width_cm,
+        "Ширина"
+    )
+
+    location.height_cm = parse_optional_number(
+        height_cm,
+        "Высота"
+    )
+
+    location.length_cm = parse_optional_number(
+        length_cm,
+        "Длина"
+    )
+
+    location.allow_mixed = allow_mixed or code == "9999"
+    location.is_active = is_active
+
+    db.commit()
+
+    return RedirectResponse(
+        f"/locations/{location_id}",
+        status_code=303
+    )
+
+
 
 # Создаёт отдельную ячейку без привязки к стеллажу и уровню.
 @app.post("/locations/single/create")
@@ -2016,6 +3656,12 @@ def create_single_location(
     request: Request,
     code: str = Form(...),
     allow_mixed: str = Form("false"),
+    location_type: str = Form("storage"),
+    zone: str = Form(""),
+    max_weight_kg: str = Form(""),
+    width_cm: str = Form(""),
+    height_cm: str = Form(""),
+    length_cm: str = Form(""),
     db: Session = Depends(get_db)
 ):
     user = current_user(request, db)
@@ -2030,12 +3676,16 @@ def create_single_location(
         )
 
     code = code.strip()
+    zone = zone.strip() or None
 
     if not code:
         raise HTTPException(400, "Укажите адрес ячейки")
 
     if len(code) > 100:
         raise HTTPException(400, "Адрес не должен превышать 100 символов")
+
+    if location_type not in ("storage", "receiving", "shipping", "buffer"):
+        raise HTTPException(400, "Некорректный тип ячейки")
 
     existing_location = db.scalar(
         select(Location).where(Location.code == code)
@@ -2047,46 +3697,154 @@ def create_single_location(
             detail="Ячейка с таким адресом уже существует"
         )
 
+    def parse_measure(value, field_name):
+        value = value.strip()
+
+        if not value:
+            return None
+
+        try:
+            number = float(value.replace(",", "."))
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Некорректное значение поля: {field_name}"
+            )
+
+        if number <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{field_name}: значение должно быть больше нуля"
+            )
+
+        return number
+
     location = Location(
         code=code,
-        allow_mixed=(allow_mixed == "true")
+        allow_mixed=(allow_mixed == "true"),
+        location_type=location_type,
+        zone=zone,
+        max_weight_kg=parse_measure(max_weight_kg, "Максимальный вес"),
+        width_cm=parse_measure(width_cm, "Ширина"),
+        height_cm=parse_measure(height_cm, "Высота"),
+        length_cm=parse_measure(length_cm, "Длина"),
+        is_active=True
     )
 
     db.add(location)
     db.commit()
 
-    return RedirectResponse("/locations?created=1", status_code=303)
+    return RedirectResponse("/addresses", status_code=303)
 
-
-# УСТАРЕВШИЙ маршрут: создаёт фиксированный набор ячеек без привязки к уровням. Его лучше не использовать для новой структуры.
-
-# УСТАРЕВШИЙ маршрут: создаёт фиксированный набор ячеек.
-@app.post("/locations/generate")
-def generate_locations(
+@app.post("/locations/{location_id}/edit")
+def edit_location(
+    location_id: int,
     request: Request,
+    code: str = Form(...),
+    allow_mixed: str = Form("false"),
+    location_type: str = Form("storage"),
+    zone: str = Form(""),
+    max_weight_kg: str = Form(""),
+    width_cm: str = Form(""),
+    height_cm: str = Form(""),
+    length_cm: str = Form(""),
+    is_active: str = Form("true"),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем право на создание ячеек.
+    if not has_permission(user, "can_create_locations"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к настройке ячеек"
+        )
+
+    location = db.get(Location, location_id)
+
+    if not location:
+        raise HTTPException(404, "Ячейка не найдена")
+
+    code = code.strip()
+
+    if not code or len(code) > 100:
+        raise HTTPException(400, "Проверьте адрес ячейки")
+
+    duplicate = db.scalar(
+        select(Location).where(
+            Location.code == code,
+            Location.id != location_id
+        )
+    )
+
+    if duplicate:
+        raise HTTPException(400, "Такой адрес уже существует")
+
+    if location_type not in ("storage", "receiving", "shipping", "buffer"):
+        raise HTTPException(400, "Некорректный тип ячейки")
+
+    def parse_measure(value, field_name):
+        value = value.strip()
+
+        if not value:
+            return None
+
+        try:
+            number = float(value.replace(",", "."))
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Некорректное значение поля: {field_name}"
+            )
+
+        if number <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{field_name}: значение должно быть больше нуля"
+            )
+
+        return number
+
+    location.code = code
+    location.allow_mixed = (allow_mixed == "true")
+    location.location_type = location_type
+    location.zone = zone.strip() or None
+    location.max_weight_kg = parse_measure(max_weight_kg, "Максимальный вес")
+    location.width_cm = parse_measure(width_cm, "Ширина")
+    location.height_cm = parse_measure(height_cm, "Высота")
+    location.length_cm = parse_measure(length_cm, "Длина")
+    location.is_active = (is_active == "true")
+
+    db.commit()
+
+    return RedirectResponse("/locations", status_code=303)
+
+
+# УСТАРЕВШИЙ маршрут: создаёт фиксированный набор ячеек без привязки к уровням.
+@app.post("/locations/generate")
+def generate_locations(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
     if not has_permission(user, "can_create_locations"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к созданию ячеек"
         )
 
-    # Получаем существующие адреса.
     existing_codes = set(
         db.scalars(select(Location.code)).all()
     )
 
     new_locations = []
 
-    # Формируем стандартную структуру склада.
     for rack in range(1, 11):
         for section in range(1, 11):
             for level in range(1, 5):
@@ -2098,7 +3856,6 @@ def generate_locations(
                             Location(code=code)
                         )
 
-    # Сохраняем новые ячейки.
     db.add_all(new_locations)
     db.commit()
 
@@ -2108,44 +3865,71 @@ def generate_locations(
     )
 
 
-# Показывает страницу входа в систему.
+# ============================================================
+# Авторизация
+# ============================================================
+
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request):
-    return templates.TemplateResponse("login.html", {"request": request, "error": None})
+    return templates.TemplateResponse(
+        "login.html",
+        {"request": request, "error": None}
+    )
 
-# Проверяет логин и пароль, создаёт пользовательскую сессию и перенаправляет авторизованного пользователя на главную страницу.
+
 @app.post("/login")
-def login(request: Request, username: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.username == username.strip()))
+def login(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+    db: Session = Depends(get_db)
+):
+    user = db.scalar(
+        select(User).where(User.username == username.strip())
+    )
+
     if not user or not user.is_active or not verify_password(password, user.password_hash):
-        return templates.TemplateResponse("login.html", {
-            "request": request, "error": "Неверный логин или пароль"
-        }, status_code=401)
+        return templates.TemplateResponse(
+            "login.html",
+            {
+                "request": request,
+                "error": "Неверный логин или пароль"
+            },
+            status_code=401
+        )
+
     request.session.clear()
     request.session["user_id"] = user.id
+
     return RedirectResponse("/", status_code=303)
 
-# Завершает пользовательскую сессию и перенаправляет на страницу входа.
+
 @app.post("/logout")
 def logout(request: Request):
     request.session.clear()
     return RedirectResponse("/login", status_code=303)
 
-# Показывает форму складской операции и список доступных ячеек. kind определяет приход или расход.
+
+# ============================================================
+# Приход и расход
+# ============================================================
+
 
 @app.get("/operation/{kind}", response_class=HTMLResponse)
-def operation_page(kind: str, request: Request, db: Session = Depends(get_db)):
-    # Проверяем авторизацию пользователя.
+def operation_page(
+    kind: str,
+    request: Request,
+    ok: int = 0,
+    db: Session = Depends(get_db)
+):
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем корректность операции.
     if kind not in ("in", "out"):
-        raise HTTPException(404)
+        raise HTTPException(status_code=404)
 
-    # Проверяем право на приход или расход.
     if kind == "in" and not has_permission(user, "can_receive"):
         raise HTTPException(
             status_code=403,
@@ -2158,10 +3942,20 @@ def operation_page(kind: str, request: Request, db: Session = Depends(get_db)):
             detail="Нет доступа к расходу товаров"
         )
 
-    # Получаем список складских ячеек.
     locations = db.scalars(
-        select(Location).order_by(Location.code)
+        select(Location)
+        .where(Location.is_active == True)
+        .order_by(Location.code)
     ).all()
+
+    strategy = None
+
+    if kind == "in":
+        strategy = db.scalar(
+            select(WMSStrategy).where(
+                WMSStrategy.name == "putaway"
+            )
+        )
 
     return templates.TemplateResponse(
         "operation.html",
@@ -2169,87 +3963,169 @@ def operation_page(kind: str, request: Request, db: Session = Depends(get_db)):
             "request": request,
             "user": user,
             "kind": kind,
+            "ok": ok,
             "locations": locations,
-            "message": None
+            "strategy": strategy
         }
     )
 
-# Выполняет приход или расход товара: проверяет данные, обновляет остаток и записывает движение товара в историю.
 
+# Находит товар по штрихкоду для веб-формы прихода и расхода.
+@app.get("/operation/item-by-barcode/{barcode}")
+def operation_item_by_barcode(
+    barcode: str,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="Необходима авторизация"
+        )
+
+    barcode = barcode.strip()
+
+    if not barcode:
+        return {"found": False}
+
+    item = db.scalar(
+        select(Item).where(Item.barcode == barcode)
+    )
+
+    if not item:
+        return {"found": False}
+
+    return {
+        "found": True,
+        "sku": item.sku,
+        "name": item.name,
+        "barcode": item.barcode
+    }
 
 @app.post("/operation/{kind}")
 def operation(
     kind: str,
     request: Request,
-    sku: str = Form(...),
+    sku: str = Form(""),
+    barcode: str = Form(""),
     name: str = Form(""),
     location_code: str = Form(...),
     quantity: float = Form(...),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию пользователя.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем разрешение на приход или расход.
     if kind == "in" and not has_permission(user, "can_receive"):
-        raise HTTPException(403, detail="Нет доступа к приходу товаров")
+        raise HTTPException(
+            403,
+            detail="Нет доступа к приходу товаров"
+        )
 
     if kind == "out" and not has_permission(user, "can_ship"):
-        raise HTTPException(403, detail="Нет доступа к расходу товаров")
+        raise HTTPException(
+            403,
+            detail="Нет доступа к расходу товаров"
+        )
 
     if kind not in ("in", "out"):
         raise HTTPException(404)
 
-    # Очищаем введённые значения.
     sku = sku.strip()
+    barcode = barcode.strip()
     name = name.strip()
     location_code = location_code.strip()
 
-    if not sku or not location_code or quantity <= 0:
+    if not location_code or quantity <= 0:
         raise HTTPException(
             400,
-            "Укажите товар, ячейку и положительное количество"
+            "Укажите ячейку и положительное количество"
         )
 
     try:
-        # Находим товар или создаём новый.
-        item = db.scalar(
-            select(Item).where(Item.sku == sku)
-        )
-
-        if not item:
-            item = Item(
-                sku=sku,
-                name=name or sku
+        # Если введён штрихкод — обязательно проверяем его.
+        if barcode:
+            item = db.scalar(
+                select(Item).where(Item.barcode == barcode)
             )
-            db.add(item)
-            db.flush()
 
-        elif name and item.name != name:
-            item.name = name
+            if not item:
+                raise ValueError(
+                    f"Товар со штрихкодом {barcode} не найден"
+                )
 
-        # Находим ячейку или создаём новую.
+            if sku and item.sku != sku:
+                raise ValueError(
+                    "Штрихкод не соответствует выбранному товару"
+                )
+
+            sku = item.sku
+
+        else:
+            if not sku:
+                raise ValueError(
+                    "Укажите SKU или отсканируйте штрихкод"
+                )
+
+            item = db.scalar(
+                select(Item).where(Item.sku == sku)
+            )
+
+            if not item:
+                item = Item(
+                    sku=sku,
+                    name=name or sku
+                )
+
+                db.add(item)
+                db.flush()
+
+            elif name and item.name != name:
+                item.name = name
+
+        # Находим и блокируем ячейку.
         location = db.scalar(
             select(Location)
             .where(Location.code == location_code)
-        )
-
-        if not location:
-            location = Location(code=location_code)
-            db.add(location)
-            db.flush()
-
-        # Блокируем ячейку на время складской операции.
-        location = db.scalar(
-            select(Location)
-            .where(Location.id == location.id)
             .with_for_update()
         )
 
-        # Находим остаток товара.
+        if not location:
+            raise ValueError(
+                f"Ячейка {location_code} не найдена. "
+                "Сначала создайте её в структуре склада."
+            )
+
+        validate_location(location, kind)
+
+        # Проверяем стратегию Putaway.
+        putaway_enabled = False
+
+        if kind == "in":
+            strategy = db.scalar(
+                select(WMSStrategy).where(
+                    WMSStrategy.name == "putaway"
+                )
+            )
+
+            putaway_enabled = bool(
+                strategy and strategy.is_enabled
+            )
+
+            if putaway_enabled:
+                location_type = location.location_type or "storage"
+
+                if location_type not in ("receiving", "buffer"):
+                    raise ValueError(
+                        "При включённом Putaway приход разрешён "
+                        "только в ячейки типов receiving или buffer"
+                    )
+
+        # Получаем остаток товара.
         stock = db.scalar(
             select(Stock)
             .where(
@@ -2260,19 +4136,25 @@ def operation(
         )
 
         if kind == "out":
-            # Проверяем достаточность остатка.
+
             if not stock or stock.qty < quantity:
                 available = stock.qty if stock else 0
+
                 raise ValueError(
-                    f"Недостаточно товара. В ячейке доступно: {available}"
+                    f"Недостаточно товара. "
+                    f"В ячейке доступно: {available}"
                 )
 
             stock.qty -= quantity
 
         else:
-            # Проверяем занятость ячейки только тогда,
-            # когда смешанное хранение запрещено.
-            if not location.allow_mixed:
+
+            allow_mixed = (
+                location.allow_mixed
+                or location.code == "9999"
+            )
+
+            if not allow_mixed:
                 other_stock = db.scalar(
                     select(Stock)
                     .where(
@@ -2288,31 +4170,58 @@ def operation(
                         "В ячейке уже находится другой товар"
                     )
 
-            # Создаём остаток или увеличиваем существующий.
             if not stock:
                 stock = Stock(
                     item_id=item.id,
                     location_id=location.id,
                     qty=0
                 )
+
                 db.add(stock)
 
             stock.qty += quantity
 
-        # Записываем приход или расход в историю.
-        db.add(
-            Movement(
-                item_id=item.id,
-                location_id=location.id,
-                from_location_id=location.id if kind == "out" else None,
-                to_location_id=location.id if kind == "in" else None,
-                qty=quantity,
-                kind=kind,
-                user_id=user.id
-            )
+        # Записываем движение товара.
+        movement = Movement(
+            item_id=item.id,
+            location_id=location.id,
+            from_location_id=location.id if kind == "out" else None,
+            to_location_id=location.id if kind == "in" else None,
+            qty=quantity,
+            kind=kind,
+            user_id=user.id
         )
 
-        # Сохраняем операцию одной транзакцией.
+        db.add(movement)
+
+        # Создаём задание Putaway после веб-прихода.
+        if (
+            kind == "in"
+            and putaway_enabled
+            and location.location_type in ("receiving", "buffer")
+        ):
+            db.flush()
+
+            recommended_location = recommend_putaway_location(
+                db,
+                item
+            )
+
+            task = PutawayTask(
+                source_movement_id=movement.id,
+                item_id=item.id,
+                source_location_id=location.id,
+                qty=quantity,
+                recommended_to_location_id=(
+                    recommended_location.id
+                    if recommended_location
+                    else None
+                ),
+                status="pending"
+            )
+
+            db.add(task)
+
         db.commit()
 
         return RedirectResponse(
@@ -2322,7 +4231,11 @@ def operation(
 
     except ValueError as error:
         db.rollback()
-        raise HTTPException(400, detail=str(error))
+
+        raise HTTPException(
+            400,
+            detail=str(error)
+        )
 
     except Exception:
         db.rollback()
@@ -2330,63 +4243,1216 @@ def operation(
 
 
 
-# Показывает текущие остатки с поиском по артикулу, названию товара и адресу ячейки.
-@app.get("/stock", response_class=HTMLResponse)
-def stock_page(request: Request, q: str = "", db: Session = Depends(get_db)):
+
+
+
+
+
+# ============================================================
+# Документы прихода: черновики, проведение и печать
+# ============================================================
+
+
+def require_receipt_access(request: Request, db: Session):
+    """Проверяет авторизацию и право оформлять приходные документы."""
     user = current_user(request, db)
     if not user:
+        return None
+    if not has_permission(user, "can_receive"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к документам прихода"
+        )
+    return user
+
+
+def get_receipt_document_or_404(db: Session, document_id: int):
+    document = db.get(ReceiptDocument, document_id)
+    if not document:
+        raise HTTPException(
+            status_code=404,
+            detail="Документ прихода не найден"
+        )
+    return document
+
+
+@app.get("/receipts", response_class=HTMLResponse)
+def receipt_documents_page(
+    request: Request,
+    status: str = "",
+    db: Session = Depends(get_db)
+):
+    user = require_receipt_access(request, db)
+    if not user:
         return RedirectResponse("/login", status_code=303)
-        # Проверяем разрешение на просмотр остатков.
+
+    query = select(ReceiptDocument).order_by(
+        ReceiptDocument.created_at.desc(),
+        ReceiptDocument.id.desc()
+    )
+    if status in ("draft", "posted"):
+        query = query.where(ReceiptDocument.status == status)
+
+    documents = db.scalars(query).all()
+
+    return templates.TemplateResponse(
+        "receipt_documents.html",
+        {
+            "request": request,
+            "user": user,
+            "documents": documents,
+            "status": status
+        }
+    )
+
+
+@app.get("/receipts/new")
+def create_receipt_document_page(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_receipt_access(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    now = datetime.now()
+    document = ReceiptDocument(
+        number="TEMP-" + secrets.token_hex(8).upper(),
+        status="draft",
+        created_by_user_id=user.id
+    )
+    db.add(document)
+    db.flush()
+    document.number = f"ПР-{now:%Y%m%d}-{document.id:06d}"
+    db.commit()
+
+    return RedirectResponse(
+        f"/receipts/{document.id}",
+        status_code=303
+    )
+
+
+@app.get("/receipts/item-lookup")
+def receipt_item_lookup(
+    request: Request,
+    code: str = "",
+    db: Session = Depends(get_db)
+):
+    user = require_receipt_access(request, db)
+    if not user:
+        raise HTTPException(status_code=401, detail="Необходима авторизация")
+
+    code = code.strip()
+    if not code:
+        return {"found": False}
+
+    item = db.scalar(select(Item).where(Item.barcode == code))
+    if not item:
+        item = db.scalar(select(Item).where(Item.sku == code))
+
+    if not item:
+        return {"found": False}
+
+    return {
+        "found": True,
+        "id": item.id,
+        "sku": item.sku,
+        "name": item.name,
+        "barcode": item.barcode or ""
+    }
+
+
+@app.get("/receipts/{document_id}", response_class=HTMLResponse)
+def receipt_document_edit_page(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_receipt_access(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = get_receipt_document_or_404(db, document_id)
+    locations = db.scalars(
+        select(Location)
+        .where(Location.is_active == True)
+        .order_by(Location.code)
+    ).all()
+
+    return templates.TemplateResponse(
+        "receipt_document_form.html",
+        {
+            "request": request,
+            "user": user,
+            "document": document,
+            "locations": locations
+        }
+    )
+
+
+@app.post("/receipts/{document_id}/save")
+def save_receipt_document(
+    document_id: int,
+    request: Request,
+    supplier: str = Form(""),
+    comment: str = Form(""),
+    line_sku: list[str] = Form([]),
+    line_barcode: list[str] = Form([]),
+    line_name: list[str] = Form([]),
+    line_qty: list[str] = Form([]),
+    line_location: list[str] = Form([]),
+    db: Session = Depends(get_db)
+):
+    user = require_receipt_access(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = db.scalar(
+        select(ReceiptDocument)
+        .where(ReceiptDocument.id == document_id)
+        .with_for_update()
+    )
+    if not document:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    if document.status != "draft":
+        raise HTTPException(
+            status_code=400,
+            detail="Проведённый документ нельзя редактировать"
+        )
+
+    try:
+        document.supplier = supplier.strip() or None
+        document.comment = comment.strip() or None
+
+        # Полностью пересобираем строки черновика в одной транзакции.
+        document.lines.clear()
+        db.flush()
+
+        max_rows = max(
+            len(line_sku),
+            len(line_barcode),
+            len(line_name),
+            len(line_qty),
+            len(line_location)
+        )
+
+        position = 0
+        for index in range(max_rows):
+            sku = line_sku[index].strip() if index < len(line_sku) else ""
+            barcode = line_barcode[index].strip() if index < len(line_barcode) else ""
+            name = line_name[index].strip() if index < len(line_name) else ""
+            qty_text = line_qty[index].strip() if index < len(line_qty) else ""
+            location_code = line_location[index].strip() if index < len(line_location) else ""
+
+            if not any((sku, barcode, name, qty_text, location_code)):
+                continue
+
+            if not (sku or barcode):
+                raise ValueError(f"В строке {index + 1} укажите SKU или штрихкод")
+            if not qty_text:
+                raise ValueError(f"В строке {index + 1} не указано количество")
+            if not location_code:
+                raise ValueError(f"В строке {index + 1} не указана ячейка")
+
+            try:
+                quantity = float(qty_text.replace(",", "."))
+            except ValueError:
+                raise ValueError(f"В строке {index + 1} некорректное количество")
+
+            if quantity <= 0:
+                raise ValueError(f"В строке {index + 1} количество должно быть больше нуля")
+
+            item = None
+            if barcode:
+                item = db.scalar(
+                    select(Item).where(Item.barcode == barcode)
+                )
+                if item and sku and item.sku != sku:
+                    raise ValueError(
+                        f"В строке {index + 1} штрихкод не соответствует SKU"
+                    )
+                if not item:
+                    raise ValueError(
+                        f"В строке {index + 1} товар со штрихкодом {barcode} не найден"
+                    )
+
+            if not item and sku:
+                item = db.scalar(select(Item).where(Item.sku == sku))
+
+            if not item:
+                if not sku:
+                    raise ValueError(f"В строке {index + 1} товар не найден")
+                item = Item(
+                    sku=sku,
+                    name=name or sku,
+                    barcode=barcode or None
+                )
+                db.add(item)
+                db.flush()
+            elif name and item.name != name:
+                item.name = name
+
+            # Проверяем, что ячейка существует и активна уже при сохранении.
+            location = db.scalar(
+                select(Location).where(Location.code == location_code)
+            )
+            if not location:
+                raise ValueError(
+                    f"В строке {index + 1} ячейка {location_code} не найдена"
+                )
+            validate_location(location, "in")
+
+            position += 1
+            document.lines.append(
+                ReceiptDocumentLine(
+                    position=position,
+                    item_id=item.id,
+                    sku=item.sku,
+                    barcode=item.barcode,
+                    name=item.name,
+                    qty=quantity,
+                    location_code=location.code
+                )
+            )
+
+        document.updated_at = datetime.now()
+        db.commit()
+
+        return RedirectResponse(
+            f"/receipts/{document.id}?saved=1",
+            status_code=303
+        )
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception:
+        db.rollback()
+        raise
+
+@app.post("/receipts/{document_id}/delete")
+def delete_receipt_document(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_receipt_access(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = db.scalar(
+        select(ReceiptDocument)
+        .where(ReceiptDocument.id == document_id)
+        .with_for_update()
+    )
+
+    if not document:
+        raise HTTPException(
+            status_code=404,
+            detail="Документ прихода не найден"
+        )
+
+    if document.status != "draft":
+        raise HTTPException(
+            status_code=400,
+            detail="Удалять можно только черновики. Проведённые документы сохраняются в истории."
+        )
+
+    try:
+        db.delete(document)
+        db.commit()
+
+        return RedirectResponse(
+            "/receipts?deleted=1",
+            status_code=303
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+@app.post("/receipts/{document_id}/post")
+def post_receipt_document(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_receipt_access(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = db.scalar(
+        select(ReceiptDocument)
+        .where(ReceiptDocument.id == document_id)
+        .with_for_update()
+    )
+    if not document:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    if document.status != "draft":
+        raise HTTPException(
+            status_code=400,
+            detail="Документ уже проведён или недоступен для проведения"
+        )
+
+    try:
+        # Сначала сохраняем изменения формы. Проведение выполняется только
+        # по последней сохранённой версии черновика.
+        lines = db.scalars(
+            select(ReceiptDocumentLine)
+            .where(ReceiptDocumentLine.document_id == document.id)
+            .order_by(ReceiptDocumentLine.position)
+            .with_for_update()
+        ).all()
+
+        if not lines:
+            raise ValueError("Нельзя провести пустой документ. Добавьте хотя бы одну позицию.")
+
+        strategy = db.scalar(
+            select(WMSStrategy).where(WMSStrategy.name == "putaway")
+        )
+        putaway_enabled = bool(strategy and strategy.is_enabled)
+
+        for line in lines:
+            if line.qty <= 0:
+                raise ValueError(f"Количество товара {line.sku} должно быть больше нуля")
+
+            item = db.get(Item, line.item_id)
+            if not item:
+                raise ValueError(f"Товар {line.sku} больше не существует")
+
+            location = db.scalar(
+                select(Location)
+                .where(Location.code == line.location_code)
+                .with_for_update()
+            )
+            if not location:
+                raise ValueError(f"Ячейка {line.location_code} не найдена")
+
+            validate_location(location, "in")
+
+            if putaway_enabled:
+                location_type = location.location_type or "storage"
+                if location_type not in ("receiving", "buffer"):
+                    raise ValueError(
+                        "При включённом Putaway приход разрешён только "
+                        "в ячейки типов receiving или buffer. "
+                        f"Проверьте ячейку {location.code}."
+                    )
+
+            stock = db.scalar(
+                select(Stock)
+                .where(
+                    Stock.item_id == item.id,
+                    Stock.location_id == location.id
+                )
+                .with_for_update()
+            )
+
+            allow_mixed = location.allow_mixed or location.code == "9999"
+            if not allow_mixed:
+                other_stock = db.scalar(
+                    select(Stock)
+                    .where(
+                        Stock.location_id == location.id,
+                        Stock.item_id != item.id,
+                        Stock.qty > 0
+                    )
+                    .with_for_update()
+                )
+                if other_stock:
+                    raise ValueError(
+                        f"Ячейка {location.code} уже занята другим товаром"
+                    )
+
+            if not stock:
+                stock = Stock(
+                    item_id=item.id,
+                    location_id=location.id,
+                    qty=0
+                )
+                db.add(stock)
+            stock.qty += line.qty
+
+            movement = Movement(
+                item_id=item.id,
+                location_id=location.id,
+                from_location_id=None,
+                to_location_id=location.id,
+                qty=line.qty,
+                kind="in",
+                user_id=user.id,
+                receipt_document_id=document.id
+            )
+            db.add(movement)
+            db.flush()
+
+            if (
+                putaway_enabled
+                and location.location_type in ("receiving", "buffer")
+            ):
+                recommended_location = recommend_putaway_location(db, item)
+                db.add(
+                    PutawayTask(
+                        source_movement_id=movement.id,
+                        item_id=item.id,
+                        source_location_id=location.id,
+                        qty=line.qty,
+                        recommended_to_location_id=(
+                            recommended_location.id
+                            if recommended_location else None
+                        ),
+                        status="pending"
+                    )
+                )
+
+        document.status = "posted"
+        document.posted_at = datetime.now()
+        document.posted_by_user_id = user.id
+        document.updated_at = datetime.now()
+        db.commit()
+
+        return RedirectResponse(
+            f"/receipts/{document.id}/print?posted=1",
+            status_code=303
+        )
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception:
+        db.rollback()
+        raise
+
+
+@app.get("/receipts/{document_id}/print", response_class=HTMLResponse)
+def print_receipt_document(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_receipt_access(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = get_receipt_document_or_404(db, document_id)
+    if document.status != "posted":
+        raise HTTPException(
+            status_code=400,
+            detail="Печатная форма доступна после проведения документа"
+        )
+
+    return templates.TemplateResponse(
+        "receipt_document_print.html",
+        {
+            "request": request,
+            "user": user,
+            "document": document
+        }
+    )
+
+# ============================================================
+# Документы расхода: черновики, проведение и печать
+# ============================================================
+
+
+def require_dispatch_access(request: Request, db: Session):
+    """Проверяет авторизацию и право оформлять расходные документы."""
+    user = current_user(request, db)
+
+    if not user:
+        return None
+
+    if not has_permission(user, "can_ship"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к документам расхода"
+        )
+
+    return user
+
+
+def get_dispatch_document_or_404(db: Session, document_id: int):
+    document = db.get(DispatchDocument, document_id)
+
+    if not document:
+        raise HTTPException(
+            status_code=404,
+            detail="Документ расхода не найден"
+        )
+
+    return document
+
+
+@app.get("/dispatches", response_class=HTMLResponse)
+def dispatch_documents_page(
+    request: Request,
+    status: str = "",
+    db: Session = Depends(get_db)
+):
+    user = require_dispatch_access(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    query = select(DispatchDocument).order_by(
+        DispatchDocument.created_at.desc(),
+        DispatchDocument.id.desc()
+    )
+
+    if status in ("draft", "posted"):
+        query = query.where(DispatchDocument.status == status)
+
+    documents = db.scalars(query).all()
+
+    return templates.TemplateResponse(
+        "dispatch_documents.html",
+        {
+            "request": request,
+            "user": user,
+            "documents": documents,
+            "status": status
+        }
+    )
+
+
+@app.get("/dispatches/new")
+def create_dispatch_document_page(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_dispatch_access(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    now = datetime.now()
+
+    document = DispatchDocument(
+        number="TEMP-" + secrets.token_hex(8).upper(),
+        status="draft",
+        created_by_user_id=user.id
+    )
+
+    db.add(document)
+    db.flush()
+
+    document.number = f"РС-{now:%Y%m%d}-{document.id:06d}"
+
+    db.commit()
+
+    return RedirectResponse(
+        f"/dispatches/{document.id}",
+        status_code=303
+    )
+
+
+@app.get("/dispatches/item-lookup")
+def dispatch_item_lookup(
+    request: Request,
+    code: str = "",
+    db: Session = Depends(get_db)
+):
+    user = require_dispatch_access(request, db)
+
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="Необходима авторизация"
+        )
+
+    code = code.strip()
+
+    if not code:
+        return {"found": False}
+
+    item = db.scalar(
+        select(Item).where(Item.barcode == code)
+    )
+
+    if not item:
+        item = db.scalar(
+            select(Item).where(Item.sku == code)
+        )
+
+    if not item:
+        return {"found": False}
+
+    return {
+        "found": True,
+        "id": item.id,
+        "sku": item.sku,
+        "name": item.name,
+        "barcode": item.barcode or ""
+    }
+
+
+@app.get("/dispatches/{document_id}", response_class=HTMLResponse)
+def dispatch_document_edit_page(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_dispatch_access(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = get_dispatch_document_or_404(db, document_id)
+
+    locations = db.scalars(
+        select(Location)
+        .where(Location.is_active == True)
+        .order_by(Location.code)
+    ).all()
+
+    return templates.TemplateResponse(
+        "dispatch_document_form.html",
+        {
+            "request": request,
+            "user": user,
+            "document": document,
+            "locations": locations
+        }
+    )
+
+
+@app.post("/dispatches/{document_id}/save")
+def save_dispatch_document(
+    document_id: int,
+    request: Request,
+    recipient: str = Form(""),
+    comment: str = Form(""),
+    line_sku: list[str] = Form([]),
+    line_barcode: list[str] = Form([]),
+    line_name: list[str] = Form([]),
+    line_qty: list[str] = Form([]),
+    line_location: list[str] = Form([]),
+    db: Session = Depends(get_db)
+):
+    user = require_dispatch_access(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = db.scalar(
+        select(DispatchDocument)
+        .where(DispatchDocument.id == document_id)
+        .with_for_update()
+    )
+
+    if not document:
+        raise HTTPException(
+            status_code=404,
+            detail="Документ не найден"
+        )
+
+    if document.status != "draft":
+        raise HTTPException(
+            status_code=400,
+            detail="Проведённый документ нельзя редактировать"
+        )
+
+    try:
+        document.recipient = recipient.strip() or None
+        document.comment = comment.strip() or None
+
+        # Пересобираем строки черновика.
+        document.lines.clear()
+        db.flush()
+
+        max_rows = max(
+            len(line_sku),
+            len(line_barcode),
+            len(line_name),
+            len(line_qty),
+            len(line_location)
+        )
+
+        position = 0
+
+        for index in range(max_rows):
+            sku = (
+                line_sku[index].strip()
+                if index < len(line_sku) else ""
+            )
+
+            barcode = (
+                line_barcode[index].strip()
+                if index < len(line_barcode) else ""
+            )
+
+            name = (
+                line_name[index].strip()
+                if index < len(line_name) else ""
+            )
+
+            qty_text = (
+                line_qty[index].strip()
+                if index < len(line_qty) else ""
+            )
+
+            location_code = (
+                line_location[index].strip()
+                if index < len(line_location) else ""
+            )
+
+            if not any((sku, barcode, name, qty_text, location_code)):
+                continue
+
+            if not (sku or barcode):
+                raise ValueError(
+                    f"В строке {index + 1} укажите SKU или штрихкод"
+                )
+
+            if not qty_text:
+                raise ValueError(
+                    f"В строке {index + 1} не указано количество"
+                )
+
+            if not location_code:
+                raise ValueError(
+                    f"В строке {index + 1} не указана исходная ячейка"
+                )
+
+            try:
+                quantity = float(qty_text.replace(",", "."))
+            except ValueError:
+                raise ValueError(
+                    f"В строке {index + 1} некорректное количество"
+                )
+
+            if not isfinite(quantity) or quantity <= 0:
+                raise ValueError(
+                    f"В строке {index + 1} укажите корректное "
+                    f"положительное количество"
+                )
+
+            item = None
+
+            if barcode:
+                item = db.scalar(
+                    select(Item).where(Item.barcode == barcode)
+                )
+
+                if item and sku and item.sku != sku:
+                    raise ValueError(
+                        f"В строке {index + 1} штрихкод не соответствует SKU"
+                    )
+
+                if not item:
+                    raise ValueError(
+                        f"В строке {index + 1} товар со штрихкодом "
+                        f"{barcode} не найден"
+                    )
+
+            if not item and sku:
+                item = db.scalar(
+                    select(Item).where(Item.sku == sku)
+                )
+
+            if not item:
+                raise ValueError(
+                    f"В строке {index + 1} товар {sku or barcode} не найден"
+                )
+
+            location = db.scalar(
+                select(Location).where(
+                    Location.code == location_code
+                )
+            )
+
+            if not location:
+                raise ValueError(
+                    f"В строке {index + 1} ячейка "
+                    f"{location_code} не найдена"
+                )
+
+            validate_location(location, "out")
+
+            position += 1
+
+            document.lines.append(
+                DispatchDocumentLine(
+                    position=position,
+                    item_id=item.id,
+                    sku=item.sku,
+                    barcode=item.barcode,
+                    name=item.name,
+                    qty=quantity,
+                    location_code=location.code
+                )
+            )
+
+        document.updated_at = datetime.now()
+
+        db.commit()
+
+        return RedirectResponse(
+            f"/dispatches/{document.id}?saved=1",
+            status_code=303
+        )
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+@app.post("/dispatches/{document_id}/delete")
+def delete_dispatch_document(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_dispatch_access(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = db.scalar(
+        select(DispatchDocument)
+        .where(DispatchDocument.id == document_id)
+        .with_for_update()
+    )
+
+    if not document:
+        raise HTTPException(
+            status_code=404,
+            detail="Документ не найден"
+        )
+
+    if document.status != "draft":
+        raise HTTPException(
+            status_code=400,
+            detail="Можно удалить только черновик"
+        )
+
+    db.delete(document)
+    db.commit()
+
+    return RedirectResponse(
+        "/dispatches",
+        status_code=303
+    )
+
+
+@app.post("/dispatches/{document_id}/post")
+def post_dispatch_document(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_dispatch_access(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = db.scalar(
+        select(DispatchDocument)
+        .where(DispatchDocument.id == document_id)
+        .with_for_update()
+    )
+
+    if not document:
+        raise HTTPException(
+            status_code=404,
+            detail="Документ не найден"
+        )
+
+    if document.status != "draft":
+        raise HTTPException(
+            status_code=400,
+            detail="Документ уже проведён или недоступен для проведения"
+        )
+
+    try:
+        lines = db.scalars(
+            select(DispatchDocumentLine)
+            .where(
+                DispatchDocumentLine.document_id == document.id
+            )
+            .order_by(DispatchDocumentLine.position)
+            .with_for_update()
+        ).all()
+
+        if not lines:
+            raise ValueError(
+                "Нельзя провести пустой документ. Добавьте хотя бы одну позицию."
+            )
+
+        # Сначала проверяем все строки и суммируем потребность
+        # по каждой паре товар + исходная ячейка.
+        requirements = {}
+        line_data = {}
+
+        for line in lines:
+            if not isfinite(line.qty) or line.qty <= 0:
+                raise ValueError(
+                    f"Количество товара {line.sku} должно быть "
+                    f"корректным положительным числом"
+                )
+
+            item = db.get(Item, line.item_id)
+
+            if not item:
+                raise ValueError(
+                    f"Товар {line.sku} больше не существует"
+                )
+
+            location = db.scalar(
+                select(Location)
+                .where(Location.code == line.location_code)
+                .with_for_update()
+            )
+
+            if not location:
+                raise ValueError(
+                    f"Ячейка {line.location_code} не найдена"
+                )
+
+            validate_location(location, "out")
+
+            key = (item.id, location.id)
+
+            requirements[key] = (
+                requirements.get(key, 0) + line.qty
+            )
+
+            line_data[line.id] = (item, location)
+
+        # Проверяем суммарные остатки до выполнения списаний.
+        locked_stocks = {}
+
+        for (item_id, location_id), required_qty in requirements.items():
+            stock = db.scalar(
+                select(Stock)
+                .where(
+                    Stock.item_id == item_id,
+                    Stock.location_id == location_id
+                )
+                .with_for_update()
+            )
+
+            if not stock or stock.qty < required_qty:
+                item = db.get(Item, item_id)
+                location = db.get(Location, location_id)
+
+                available = stock.qty if stock else 0
+
+                raise ValueError(
+                    f"Недостаточно товара {item.sku} в ячейке "
+                    f"{location.code}. Требуется: {required_qty}, "
+                    f"доступно: {available}"
+                )
+
+            locked_stocks[(item_id, location_id)] = stock
+
+        # Все остатки проверены. Выполняем списание.
+        for line in lines:
+            item, location = line_data[line.id]
+
+            stock = locked_stocks[(item.id, location.id)]
+            stock.qty -= line.qty
+
+            movement = Movement(
+                item_id=item.id,
+                location_id=location.id,
+                from_location_id=location.id,
+                to_location_id=None,
+                qty=line.qty,
+                kind="out",
+                user_id=user.id,
+                dispatch_document_id=document.id
+            )
+
+            db.add(movement)
+
+        now = datetime.now()
+
+        document.status = "posted"
+        document.posted_at = now
+        document.posted_by_user_id = user.id
+        document.updated_at = now
+
+        db.commit()
+
+        return RedirectResponse(
+            f"/dispatches/{document.id}/print?posted=1",
+            status_code=303
+        )
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+@app.get(
+    "/dispatches/{document_id}/print",
+    response_class=HTMLResponse
+)
+def print_dispatch_document(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = require_dispatch_access(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    document = get_dispatch_document_or_404(db, document_id)
+
+    if document.status != "posted":
+        raise HTTPException(
+            status_code=400,
+            detail="Печатная форма доступна после проведения документа"
+        )
+
+    return templates.TemplateResponse(
+        "dispatch_document_print.html",
+        {
+            "request": request,
+            "user": user,
+            "document": document
+        }
+    )
+
+
+# ============================================================
+# Остатки
+# ============================================================
+
+
+@app.get("/stock", response_class=HTMLResponse)
+def stock_page(
+    request: Request,
+    location: str = "",
+    name: str = "",
+    barcode: str = "",
+    sku: str = "",
+    category_id: int = 0,
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
     if not has_permission(user, "can_view_stock"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к остаткам"
         )
-    stmt = select(Stock).join(Stock.item).join(Stock.location).order_by(Location.code, Item.sku)
-    if q.strip():
-        pattern = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Item.sku.ilike(pattern), Item.name.ilike(pattern), Location.code.ilike(pattern)))
-    rows = db.scalars(stmt.limit(500)).all()
-    return templates.TemplateResponse("stock.html", {
-        "request": request, "user": user, "rows": rows, "q": q
-    })
-# Показывает страницу перемещения товаров между ячейками.
+
+    stmt = (
+        select(
+            Stock,
+            ItemCategory.name.label("category_name")
+        )
+        .join(Stock.item)
+        .join(Stock.location)
+        .outerjoin(
+            ItemCategory,
+            Item.category_id == ItemCategory.id
+        )
+        .order_by(Location.code, Item.sku)
+    )
+
+    if location.strip():
+        stmt = stmt.where(
+            Location.code.ilike(f"%{location.strip()}%")
+        )
+
+    if name.strip():
+        stmt = stmt.where(
+            Item.name.ilike(f"%{name.strip()}%")
+        )
+
+    if barcode.strip():
+        stmt = stmt.where(
+            Item.barcode.ilike(f"%{barcode.strip()}%")
+        )
+
+    if sku.strip():
+        stmt = stmt.where(
+            Item.sku.ilike(f"%{sku.strip()}%")
+        )
+
+    if category_id:
+        stmt = stmt.where(
+            Item.category_id == category_id
+        )
+
+    rows = db.execute(stmt.limit(500)).all()
+
+    categories = db.scalars(
+        select(ItemCategory).order_by(ItemCategory.name)
+    ).all()
+
+    return templates.TemplateResponse(
+        "stock.html",
+        {
+            "request": request,
+            "user": user,
+            "rows": rows,
+            "categories": categories,
+            "location": location,
+            "name": name,
+            "barcode": barcode,
+            "sku": sku,
+            "category_id": category_id
+        }
+    )
+
+
+
+# ============================================================
+# Перемещение товаров
+# ============================================================
+
 @app.get("/transfer", response_class=HTMLResponse)
 def transfer_page(
     request: Request,
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию пользователя.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем разрешение на перемещение товаров.
     if not has_permission(user, "can_transfer"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к перемещению товаров"
         )
 
-    # Загружаем номенклатуру.
     items = db.scalars(
         select(Item).order_by(Item.sku)
     ).all()
 
-    # Загружаем существующие ячейки.
     locations = db.scalars(
         select(Location).order_by(Location.code)
     ).all()
 
-    # Загружаем остатки, в которых есть товар.
     stocks = db.scalars(
         select(Stock)
         .where(Stock.qty > 0)
         .order_by(Stock.location_id)
     ).all()
 
-    # Открываем страницу перемещения.
     return templates.TemplateResponse(
         "transfer.html",
         {
@@ -2398,7 +5464,359 @@ def transfer_page(
         }
     )
 
-# Выполняет перемещение товара между складскими ячейками.
+def recommend_putaway_location(db: Session, item: Item):
+    """
+    Подбирает рекомендуемую ячейку для размещения товара.
+
+    Приоритет:
+    1. Ячейки storage, где уже хранится этот SKU.
+    2. Среди них — ячейка с наибольшим количеством этого SKU.
+    3. Если таких ячеек нет — первая свободная ячейка storage
+       по порядку адреса.
+    4. Если подходящих ячеек нет — возвращает None.
+    """
+
+    # 1. Ищем ячейки, где уже хранится этот SKU.
+    same_sku_locations = db.execute(
+        select(Location, Stock.qty)
+        .join(Stock, Stock.location_id == Location.id)
+        .where(
+            Stock.item_id == item.id,
+            Stock.qty > 0,
+            Location.is_active == True,
+            Location.location_type == "storage"
+        )
+        .order_by(Stock.qty.desc(), Location.code)
+    ).all()
+
+    # Если нашли этот SKU — рекомендуем наиболее заполненную ячейку.
+    if same_sku_locations:
+        return same_sku_locations[0][0]
+
+    # 2. Ищем свободные ячейки хранения.
+    storage_locations = db.scalars(
+        select(Location)
+        .where(
+            Location.is_active == True,
+            Location.location_type == "storage"
+        )
+        .order_by(Location.code)
+    ).all()
+
+    for location in storage_locations:
+
+        # Проверяем, есть ли в ячейке другой товар.
+        other_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.location_id == location.id,
+                Stock.item_id != item.id,
+                Stock.qty > 0
+            )
+            .limit(1)
+        )
+
+        # Ячейка подходит, если она свободна
+        # или в ней разрешено смешанное хранение.
+        if not other_stock or location.allow_mixed:
+            return location
+
+    # 3. Подходящих ячеек нет.
+    return None
+
+@app.get("/putaway", response_class=HTMLResponse)
+def putaway_operation_page(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_transfer"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к размещению товаров"
+        )
+
+    # Получаем задания, ожидающие размещения или выполняющиеся.
+    pending_tasks = db.execute(
+        select(PutawayTask, Item, Location)
+        .join(Item, PutawayTask.item_id == Item.id)
+        .join(
+            Location,
+            PutawayTask.source_location_id == Location.id
+        )
+        .where(
+            PutawayTask.status.in_(["pending", "in_progress"]),
+            PutawayTask.qty > 0,
+            Location.is_active == True,
+            Location.location_type.in_(["receiving", "buffer"])
+        )
+        .order_by(
+            PutawayTask.created_at,
+            Location.code,
+            Item.sku
+        )
+    ).all()
+
+    # Получаем активные ячейки хранения.
+    storage_locations = db.scalars(
+        select(Location)
+        .where(
+            Location.is_active == True,
+            Location.location_type == "storage"
+        )
+        .order_by(Location.code)
+    ).all()
+
+    # Формируем список заданий с актуальными рекомендациями.
+    pending_stock_with_recommendations = []
+
+    for task, item, source_location in pending_tasks:
+        recommended_location = recommend_putaway_location(
+            db,
+            item
+        )
+
+        if recommended_location:
+            task.recommended_to_location_id = recommended_location.id
+
+        # Сохраняем совместимость с существующим шаблоном.
+        pending_stock_with_recommendations.append(
+            (
+                task,
+                item,
+                source_location,
+                recommended_location
+            )
+        )
+
+    db.commit()
+
+    return templates.TemplateResponse(
+        "putaway_operation.html",
+        {
+            "request": request,
+            "user": user,
+            "pending_stock": pending_stock_with_recommendations,
+            "storage_locations": storage_locations,
+            "can_change_putaway_location": has_permission(
+                user,
+                "can_change_putaway_location"
+            )
+        }
+    )
+
+
+@app.post("/putaway")
+def execute_putaway(
+    request: Request,
+    stock_id: int = Form(...),
+    destination_code: str = Form(""),
+    db: Session = Depends(get_db)
+):
+    user = current_user(request, db)
+
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    if not has_permission(user, "can_transfer"):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к размещению товаров"
+        )
+
+    try:
+        # stock_id теперь содержит ID задания PutawayTask.
+        task = db.scalar(
+            select(PutawayTask)
+            .where(PutawayTask.id == stock_id)
+            .with_for_update()
+        )
+
+        if not task:
+            raise ValueError("Задание на размещение не найдено")
+
+        if task.status not in ("pending", "in_progress"):
+            raise ValueError(
+                "Это задание уже выполнено или недоступно"
+            )
+
+        item = db.get(Item, task.item_id)
+        source_location = db.get(
+            Location,
+            task.source_location_id
+        )
+
+        if not item or not source_location:
+            raise ValueError(
+                "Не удалось определить товар или исходную ячейку"
+            )
+
+        if (
+            not source_location.is_active
+            or source_location.location_type not in ("receiving", "buffer")
+        ):
+            raise ValueError(
+                "Исходная ячейка не является приёмкой или буфером"
+            )
+
+        # Получаем остаток в исходной ячейке.
+        source_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.item_id == item.id,
+                Stock.location_id == source_location.id
+            )
+            .with_for_update()
+        )
+
+        if not source_stock or source_stock.qty < task.qty:
+            raise ValueError(
+                "В исходной ячейке недостаточно товара для выполнения задания"
+            )
+
+        quantity = task.qty
+
+        # Пересчитываем рекомендуемую ячейку.
+        recommended_location = recommend_putaway_location(
+            db,
+            item
+        )
+
+        if not recommended_location:
+            raise ValueError(
+                "Нет подходящих ячеек хранения для размещения товара"
+            )
+
+        task.recommended_to_location_id = recommended_location.id
+
+        # Проверяем право на изменение предложенной ячейки.
+        can_change_location = has_permission(
+            user,
+            "can_change_putaway_location"
+        )
+
+        if destination_code.strip() and not can_change_location:
+            raise HTTPException(
+                status_code=403,
+                detail="Нет права изменять предложенную ячейку"
+            )
+
+        # Определяем ячейку назначения.
+        if can_change_location and destination_code.strip():
+            destination = db.scalar(
+                select(Location)
+                .where(
+                    Location.code == destination_code.strip()
+                )
+                .with_for_update()
+            )
+        else:
+            destination = db.scalar(
+                select(Location)
+                .where(
+                    Location.id == recommended_location.id
+                )
+                .with_for_update()
+            )
+
+        if not destination:
+            raise ValueError("Ячейка назначения не найдена")
+
+        if (
+            not destination.is_active
+            or destination.location_type != "storage"
+        ):
+            raise ValueError(
+                "Для размещения можно выбирать только активные ячейки типа storage"
+            )
+
+        # Проверяем, разрешено ли хранить здесь другой товар.
+        other_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.location_id == destination.id,
+                Stock.item_id != item.id,
+                Stock.qty > 0
+            )
+            .with_for_update()
+            .limit(1)
+        )
+
+        if other_stock and not destination.allow_mixed:
+            raise ValueError(
+                "В выбранной ячейке уже находится другой товар"
+            )
+
+        # Получаем остаток этого же товара в ячейке назначения.
+        destination_stock = db.scalar(
+            select(Stock)
+            .where(
+                Stock.location_id == destination.id,
+                Stock.item_id == item.id
+            )
+            .with_for_update()
+        )
+
+        # Списываем только количество текущего задания.
+        source_stock.qty -= quantity
+
+        # Добавляем товар в ячейку хранения.
+        if destination_stock:
+            destination_stock.qty += quantity
+        else:
+            db.add(
+                Stock(
+                    item_id=item.id,
+                    location_id=destination.id,
+                    qty=quantity
+                )
+            )
+
+        # Записываем перемещение.
+        db.add(
+            Movement(
+                item_id=item.id,
+                location_id=source_location.id,
+                from_location_id=source_location.id,
+                to_location_id=destination.id,
+                recommended_to_location_id=recommended_location.id,
+                qty=quantity,
+                kind="transfer",
+                user_id=user.id
+            )
+        )
+
+        # Отмечаем задание выполненным.
+        task.status = "completed"
+        task.actual_to_location_id = destination.id
+        task.completed_at = datetime.now()
+        task.completed_by_user_id = user.id
+
+        if not task.started_at:
+            task.started_at = datetime.now()
+
+        db.commit()
+
+        return RedirectResponse(
+            "/putaway?ok=1",
+            status_code=303
+        )
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
 @app.post("/transfer")
 def transfer_operation(
     request: Request,
@@ -2409,26 +5827,22 @@ def transfer_operation(
     quantity: float = Form(...),
     db: Session = Depends(get_db)
 ):
-    # Проверяем авторизацию пользователя.
     user = current_user(request, db)
 
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # Проверяем разрешение на перемещение.
     if not has_permission(user, "can_transfer"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к перемещению товаров"
         )
 
-    # Очищаем введённые значения.
     sku = sku.strip()
     barcode = barcode.strip()
     from_location_code = from_location_code.strip()
     to_location_code = to_location_code.strip()
 
-    # Проверяем обязательные данные.
     if not sku and not barcode:
         raise HTTPException(400, "Укажите артикул или штрихкод товара")
 
@@ -2438,7 +5852,6 @@ def transfer_operation(
     if quantity <= 0:
         raise HTTPException(400, "Количество должно быть больше нуля")
 
-    # Запрещаем перемещение в ту же ячейку.
     if from_location_code == to_location_code:
         raise HTTPException(
             400,
@@ -2446,7 +5859,6 @@ def transfer_operation(
         )
 
     try:
-        # Находим товар по артикулу или штрихкоду.
         if sku:
             item = db.scalar(
                 select(Item).where(Item.sku == sku)
@@ -2459,13 +5871,9 @@ def transfer_operation(
         if not item:
             raise ValueError("Товар с таким артикулом или штрихкодом не найден")
 
-        # Если указаны и артикул, и штрихкод,
-        # проверяем, что они относятся к одному товару.
         if barcode and item.barcode != barcode:
             raise ValueError("Артикул и штрихкод относятся к разным товарам")
 
-        # Находим исходную и целевую ячейки.
-        # Блокируем их на время операции.
         locations = db.scalars(
             select(Location)
             .where(
@@ -2491,8 +5899,9 @@ def transfer_operation(
 
         if not to_location:
             raise ValueError("Целевая ячейка не найдена")
+        validate_location(from_location, "transfer_from")
+        validate_location(to_location, "transfer_to")
 
-        # Находим остаток товара в исходной ячейке.
         source_stock = db.scalar(
             select(Stock)
             .where(
@@ -2508,8 +5917,6 @@ def transfer_operation(
                 f"Недостаточно товара. Доступно: {available}"
             )
 
-                # Проверяем, нет ли в целевой ячейке другого товара.
-        # Если смешанное хранение разрешено, проверку пропускаем.
         other_stock = None
 
         if not to_location.allow_mixed:
@@ -2528,12 +5935,6 @@ def transfer_operation(
                     "В целевой ячейке уже находится другой товар"
                 )
 
-        if other_stock:
-            raise ValueError(
-                "В целевой ячейке уже находится другой товар"
-            )
-
-        # Ищем остаток этого же товара в целевой ячейке.
         target_stock = db.scalar(
             select(Stock)
             .where(
@@ -2543,15 +5944,10 @@ def transfer_operation(
             .with_for_update()
         )
 
-        # Уменьшаем остаток в исходной ячейке.
         source_stock.qty -= quantity
 
-        # Если целевая ячейка уже содержит этот товар,
-        # увеличиваем существующий остаток.
         if target_stock:
             target_stock.qty += quantity
-
-        # Если целевая ячейка пуста, создаём запись остатка.
         else:
             target_stock = Stock(
                 item_id=item.id,
@@ -2560,7 +5956,6 @@ def transfer_operation(
             )
             db.add(target_stock)
 
-        # Записываем перемещение в историю.
         db.add(
             Movement(
                 item_id=item.id,
@@ -2573,7 +5968,6 @@ def transfer_operation(
             )
         )
 
-        # Сохраняем изменение остатков и историю одной транзакцией.
         db.commit()
 
         return RedirectResponse(
@@ -2593,23 +5987,113 @@ def transfer_operation(
         raise
 
 
-# Показывает историю движений товара; при необходимости ограничивает список приходами или расходами.
+# ============================================================
+# История операций
+# ============================================================
+
 @app.get("/history", response_class=HTMLResponse)
-def history_page(request: Request, kind: str = "", db: Session = Depends(get_db)):
+def history_page(
+    request: Request,
+    kind: str = "",
+    sku: str = "",
+    name: str = "",
+    barcode: str = "",
+    from_location: str = "",
+    to_location: str = "",
+    db: Session = Depends(get_db)
+):
+    from sqlalchemy import and_, or_
+
     user = current_user(request, db)
+
     if not user:
         return RedirectResponse("/login", status_code=303)
-    # Проверяем разрешение на просмотр истории.
+
     if not has_permission(user, "can_view_history"):
         raise HTTPException(
             status_code=403,
             detail="Нет доступа к истории операций"
         )
-    
-    stmt = select(Movement).order_by(Movement.created_at.desc())
-    if kind in ("in", "out"):
+
+    stmt = select(Movement).join(
+        Movement.item
+    ).order_by(
+        Movement.created_at.desc()
+    )
+
+    # Фильтр по типу операции
+    if kind in ("in", "out", "transfer"):
         stmt = stmt.where(Movement.kind == kind)
+
+    # Фильтр по артикулу
+    if sku.strip():
+        stmt = stmt.where(
+            Item.sku.ilike(f"%{sku.strip()}%")
+        )
+
+    # Фильтр по наименованию
+    if name.strip():
+        stmt = stmt.where(
+            Item.name.ilike(f"%{name.strip()}%")
+        )
+
+    # Фильтр по штрихкоду
+    if barcode.strip():
+        stmt = stmt.where(
+            Item.barcode.ilike(f"%{barcode.strip()}%")
+        )
+
+    # Фильтр по ячейке ОТКУДА
+    if from_location.strip():
+        search_from = f"%{from_location.strip()}%"
+
+        stmt = stmt.where(
+            or_(
+                Movement.from_location.has(
+                    Location.code.ilike(search_from)
+                ),
+                and_(
+                    Movement.from_location_id.is_(None),
+                    Movement.kind == "out",
+                    Movement.location.has(
+                        Location.code.ilike(search_from)
+                    )
+                )
+            )
+        )
+
+    # Фильтр по ячейке КУДА
+    if to_location.strip():
+        search_to = f"%{to_location.strip()}%"
+
+        stmt = stmt.where(
+            or_(
+                Movement.to_location.has(
+                    Location.code.ilike(search_to)
+                ),
+                and_(
+                    Movement.to_location_id.is_(None),
+                    Movement.kind == "in",
+                    Movement.location.has(
+                        Location.code.ilike(search_to)
+                    )
+                )
+            )
+        )
+
     rows = db.scalars(stmt.limit(500)).all()
-    return templates.TemplateResponse("history.html", {
-        "request": request, "user": user, "rows": rows, "kind": kind
-    })
+
+    return templates.TemplateResponse(
+        "history.html",
+        {
+            "request": request,
+            "user": user,
+            "rows": rows,
+            "kind": kind,
+            "sku": sku,
+            "name": name,
+            "barcode": barcode,
+            "from_location": from_location,
+            "to_location": to_location
+        }
+    )

@@ -1,113 +1,709 @@
 {% extends "base.html" %}
 {% block content %}
 
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h2>Номенклатура</h2>
-    <span class="text-secondary">Всего товаров: {{ items|length }}</span>
-</div>
+<style>
+    .items-page {
+        color: #26364d;
+    }
 
-<!-- Форма добавления товара -->
-<div class="card p-3 mb-4">
-    <h5 class="mb-3">Добавить товар</h5>
+    .items-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 18px;
+    }
 
-    <form method="post" action="/items">
-        <div class="row g-3">
+    .items-header h2 {
+        font-weight: 700;
+        margin: 0;
+    }
 
-            <div class="col-12 col-md-3">
-                <label class="form-label">Артикул (SKU)</label>
-                <input class="form-control" name="sku" required maxlength="100">
-            </div>
+    .items-counter {
+        background: #e8f1ff;
+        color: #2459a6;
+        padding: 8px 14px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+    }
 
-            <div class="col-12 col-md-4">
-                <label class="form-label">Наименование</label>
-                <input class="form-control" name="name" required maxlength="300">
-            </div>
+    .items-card {
+        background: #fff;
+        border: 1px solid #e9edf3;
+        border-radius: 14px;
+        box-shadow: 0 3px 14px rgba(30, 50, 80, 0.05);
+        padding: 20px;
+        margin-bottom: 20px;
+    }
 
-            <div class="col-12 col-md-3">
-                <label class="form-label">Штрихкод</label>
-                <input class="form-control" name="barcode" maxlength="100">
-            </div>
+    .items-card-title {
+        font-size: 17px;
+        font-weight: 700;
+        margin-bottom: 16px;
+    }
 
-            <div class="col-12 col-md-2 d-flex align-items-end">
-                <button class="btn btn-success w-100" type="submit">
-                    Добавить
-                </button>
-            </div>
+    .items-page .form-label {
+        font-size: 13px;
+        font-weight: 600;
+        color: #536176;
+        margin-bottom: 7px;
+    }
 
+    .items-page .form-control,
+    .items-page .form-select {
+        min-height: 40px;
+        border: 1px solid #dfe5ed;
+        border-radius: 8px;
+        font-size: 14px;
+    }
+
+    /* Закреплённая панель поиска */
+    .items-filter-panel {
+        position: sticky;
+        top: 70px;
+        z-index: 90;
+        background: #fff;
+        border: 1px solid #dce3eb;
+        border-radius: 10px;
+        padding: 12px;
+        margin-bottom: 20px;
+        box-shadow: 0 4px 10px rgba(30, 50, 70, 0.06);
+    }
+
+    .items-search {
+        display: flex;
+        gap: 9px;
+        flex-wrap: wrap;
+        margin: 0;
+    }
+
+    .items-search .search-input {
+        flex: 1;
+        min-width: 200px;
+    }
+
+    .items-search .btn {
+        min-height: 40px;
+        border-radius: 8px;
+        font-size: 13px;
+    }
+
+    .items-layout {
+        display: grid;
+        grid-template-columns: 300px minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
+    }
+
+    /* Дерево категорий */
+    .category-panel {
+        position: sticky;
+        top: 130px;
+        max-height: calc(100vh - 150px);
+        overflow-y: auto;
+    }
+
+    .category-tree {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+    }
+
+    .category-tree ul {
+        list-style: none;
+        padding-left: 19px;
+        margin: 4px 0 4px 10px;
+        border-left: 1px solid #e3e9f1;
+    }
+
+    .category-node {
+        margin: 3px 0;
+    }
+
+    .category-line {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 37px;
+    }
+
+    .category-toggle {
+        width: 25px;
+        height: 25px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        background: transparent;
+        color: #8793a4;
+        cursor: pointer;
+        border-radius: 6px;
+        flex-shrink: 0;
+        font-size: 17px;
+    }
+
+    .category-toggle:hover {
+        background: #edf2f8;
+        color: #2459a6;
+    }
+
+    .category-toggle.empty {
+        visibility: hidden;
+    }
+
+    .category-link {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 7px;
+        text-decoration: none;
+        color: #45546a;
+        font-size: 13px;
+        padding: 8px 9px;
+        border-radius: 7px;
+        overflow-wrap: anywhere;
+        transition: background .15s, color .15s;
+    }
+
+    .category-link:hover {
+        background: #f1f5fa;
+        color: #2459a6;
+    }
+
+    .category-link.active {
+        background: #e8f1ff;
+        color: #2459a6;
+        font-weight: 700;
+    }
+
+    .category-count {
+        flex-shrink: 0;
+        min-width: 23px;
+        text-align: center;
+        background: #f0f3f7;
+        color: #7b8798;
+        border-radius: 10px;
+        padding: 2px 6px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+
+    .category-link.active .category-count {
+        background: #d5e5ff;
+        color: #2459a6;
+    }
+
+    .category-tools {
+        display: flex;
+        gap: 3px;
+        flex-shrink: 0;
+    }
+
+    .category-tools button {
+        border: 0;
+        background: transparent;
+        color: #8994a5;
+        padding: 4px 6px;
+        border-radius: 5px;
+        font-size: 12px;
+    }
+
+    .category-tools button:hover {
+        background: #edf2f8;
+        color: #2459a6;
+    }
+
+    .category-tools .delete-category:hover {
+        color: #dc3545;
+    }
+
+    .category-all {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 10px;
+        border-radius: 7px;
+        text-decoration: none;
+        color: #45546a;
+        font-size: 13px;
+        margin-bottom: 7px;
+    }
+
+    .category-all:hover,
+    .category-all.active {
+        background: #e8f1ff;
+        color: #2459a6;
+        font-weight: 700;
+    }
+
+    .category-add {
+        border-top: 1px solid #edf0f4;
+        padding-top: 16px;
+        margin-top: 16px;
+    }
+
+    .category-add .btn {
+        border-radius: 8px;
+        font-size: 13px;
+    }
+
+    /* Таблица товаров */
+    .items-table {
+        margin-bottom: 0;
+        font-size: 13px;
+    }
+
+    .items-table thead th {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: #f3f6fa;
+        color: #536176;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .3px;
+        padding: 13px 11px;
+        border-bottom: 1px solid #e5eaf1;
+        white-space: nowrap;
+    }
+
+    .items-table tbody td {
+        padding: 12px 11px;
+        vertical-align: middle;
+        color: #35445a;
+        border-color: #edf0f4;
+    }
+
+    .items-table tbody tr:hover {
+        background: #f7faff;
+    }
+
+    .items-sku {
+        font-weight: 700;
+        color: #2459a6 !important;
+        white-space: nowrap;
+    }
+
+    .items-name {
+        font-weight: 500;
+    }
+
+    .items-barcode {
+        color: #7b8798 !important;
+        font-size: 12px;
+    }
+
+    .items-edit-button {
+        border-radius: 7px;
+        font-size: 12px;
+        padding: 6px 11px;
+    }
+
+    .items-empty {
+        padding: 35px 15px !important;
+        text-align: center;
+        color: #8a96a7 !important;
+    }
+
+    .category-badge {
+        display: inline-block;
+        background: #f0f3f7;
+        color: #64748b;
+        border-radius: 6px;
+        padding: 4px 7px;
+        font-size: 11px;
+    }
+
+    /* Модальные окна */
+    .items-page .modal-content {
+        border: 0;
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, .15);
+    }
+
+    .items-page .modal-header {
+        background: #f5f7fa;
+        border-bottom: 1px solid #e9edf3;
+        padding: 18px 22px;
+    }
+
+    .items-page .modal-title {
+        font-weight: 700;
+        color: #26364d;
+        font-size: 17px;
+    }
+
+    .items-page .modal-body {
+        padding: 22px;
+    }
+
+    .items-page .modal-footer {
+        background: #f8f9fb;
+        border-top: 1px solid #e9edf3;
+        padding: 14px 22px;
+    }
+
+    @media (max-width: 900px) {
+        .items-layout {
+            grid-template-columns: 1fr;
+        }
+
+        .category-panel {
+            position: static;
+            max-height: none;
+            overflow: visible;
+        }
+
+        .items-filter-panel {
+            top: 70px;
+        }
+    }
+
+    @media (max-width: 600px) {
+        .items-card {
+            padding: 14px;
+        }
+
+        .items-header h2 {
+            font-size: 23px;
+        }
+
+        .items-filter-panel {
+            padding: 10px;
+        }
+
+        .items-search .search-input {
+            min-width: 100%;
+        }
+    }
+</style>
+
+{% macro render_categories(nodes, selected_id, sku, name, barcode) %}
+{% for category in nodes %}
+<li class="category-node">
+    <div class="category-line">
+
+        {% if category.children %}
+        <button class="category-toggle" type="button" onclick="toggleCategory(this)"
+            aria-expanded="{% if category.id in expanded_category_ids %}true{% else %}false{% endif %}"
+            aria-label="Раскрыть или свернуть">
+            <span>{% if category.id in expanded_category_ids %}▾{% else %}▸{% endif %}</span>
+        </button>
+        {% else %}
+        <button class="category-toggle empty" type="button">▸</button>
+        {% endif %}
+
+        <a class="category-link {% if selected_id == category.id %}active{% endif %}"
+            href="/items?category_id={{ category.id }}{% if sku %}&sku={{ sku|urlencode }}{% endif %}{% if name %}&name={{ name|urlencode }}{% endif %}{% if barcode %}&barcode={{ barcode|urlencode }}{% endif %}">
+
+            <span>{{ category.name }}</span>
+
+            <span class="category-count">
+                {{ category.items|length }}
+            </span>
+        </a>
+
+        {% if user.can_edit_items or user.role == "admin" %}
+        <div class="category-tools">
+            <button type="button" title="Переименовать" data-bs-toggle="modal"
+                data-bs-target="#renameCategory{{ category.id }}">
+                ✎
+            </button>
+
+            <button type="button" title="Удалить" class="delete-category" data-bs-toggle="modal"
+                data-bs-target="#deleteCategory{{ category.id }}">
+                ×
+            </button>
         </div>
-    </form>
-</div>
+        {% endif %}
 
-<!-- Список номенклатуры и поиск -->
-<div class="card p-3">
-
-    <form method="get" action="/items" class="row g-2 mb-3">
-        <div class="col">
-            <input class="form-control" name="q" value="{{ q }}" placeholder="Поиск по артикулу или названию">
-        </div>
-
-        <div class="col-auto">
-            <button class="btn btn-primary" type="submit">Найти</button>
-        </div>
-
-        <div class="col-auto">
-            <a href="/items" class="btn btn-outline-secondary">Сбросить</a>
-        </div>
-    </form>
-
-    <!-- Таблица товаров -->
-    <div class="table-responsive">
-        <table class="table table-hover mb-0">
-
-            <thead>
-                <tr>
-                    <th>№</th>
-                    <th>Артикул</th>
-                    <th>Наименование</th>
-                    <th>Штрихкод</th>
-                    <th>Действие</th>
-                </tr>
-            </thead>
-
-            <tbody>
-                {% for item in items %}
-                <tr>
-                    <td>{{ loop.index }}</td>
-                    <td>{{ item.sku }}</td>
-                    <td>{{ item.name }}</td>
-                    <td>{{ item.barcode or "—" }}</td>
-
-                    <td>
-                        <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="modal"
-                            data-bs-target="#editItem{{ item.id }}">
-                            Изменить
-                        </button>
-                    </td>
-                </tr>
-                {% else %}
-                <tr>
-                    <td colspan="5" class="text-secondary">
-                        Номенклатура пока пуста
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-
-        </table>
     </div>
+
+    {% if category.children %}
+    <ul class="category-children"
+        style="display: {% if category.id in expanded_category_ids %}block{% else %}none{% endif %};">
+        {{ render_categories(category.children, selected_id, sku, name, barcode) }}
+    </ul>
+    {% endif %}
+</li>
+{% endfor %}
+{% endmacro %}
+
+{% macro category_options(nodes, selected_id, depth=0) %}
+{% for category in nodes %}
+<option value="{{ category.id }}" {% if selected_id==category.id %}selected{% endif %}>
+    {{ "— " * depth }}{{ category.name }}
+</option>
+{{ category_options(category.children, selected_id, depth + 1) }}
+{% endfor %}
+{% endmacro %}
+
+{#
+<div class="items-page">
+
+    <div class="items-header">
+        <h2>Номенклатура</h2>
+
+        <div class="items-counter">
+            Товаров: {{ items|length }}
+        </div>
+    </div>
+#}
+
+    <!-- ДОБАВЛЕНИЕ ТОВАРА -->
+    {% if user.can_add_items or user.role == "admin" %}
+    <div class="items-card">
+        <div class="items-card-title">Добавить товар</div>
+
+        <form method="post" action="/items">
+            <div class="row g-3">
+
+                <div class="col-12 col-md-3">
+                    <label class="form-label">Артикул (SKU)</label>
+                    <input class="form-control" name="sku" required maxlength="100" placeholder="Например, TEST-001">
+                </div>
+
+                <div class="col-12 col-md-3">
+                    <label class="form-label">Наименование</label>
+                    <input class="form-control" name="name" required maxlength="300" placeholder="Название товара">
+                </div>
+
+                <div class="col-12 col-md-2">
+                    <label class="form-label">Штрихкод</label>
+                    <input class="form-control" name="barcode" maxlength="100" placeholder="Штрихкод">
+                </div>
+
+                <div class="col-12 col-md-2">
+                    <label class="form-label">Категория</label>
+                    <select class="form-select" name="category_id">
+                        <option value="">Без категории</option>
+                        {{ category_options(categories, None) }}
+                    </select>
+                </div>
+
+                <div class="col-12 col-md-2 d-flex align-items-end">
+                    <button class="btn btn-success w-100" style="min-height: 40px; border-radius: 8px;" type="submit">
+                        + Добавить
+                    </button>
+                </div>
+
+            </div>
+        </form>
+    </div>
+    {% endif %}
+
+    <!-- ЗАКРЕПЛЁННАЯ ПАНЕЛЬ ПОИСКА -->
+    <div class="items-filter-panel">
+
+        <form method="get" action="/items" class="items-search">
+
+            {% if selected_category_id %}
+            <input type="hidden" name="category_id" value="{{ selected_category_id }}">
+            {% endif %}
+
+            <div class="search-input">
+                <label class="form-label">Артикул (SKU)</label>
+                <input
+                    class="form-control"
+                    name="sku"
+                    value="{{ sku }}"
+                    placeholder="Введите артикул">
+            </div>
+
+            <div class="search-input">
+                <label class="form-label">Наименование</label>
+                <input
+                    class="form-control"
+                    name="name"
+                    value="{{ name }}"
+                    placeholder="Введите наименование">
+            </div>
+
+            <div class="search-input">
+                <label class="form-label">Штрихкод</label>
+                <input
+                    class="form-control"
+                    name="barcode"
+                    value="{{ barcode }}"
+                    placeholder="Введите штрихкод">
+            </div>
+
+            <div class="d-flex align-items-end gap-2">
+                <button class="btn btn-primary px-4" type="submit">
+                    Найти
+                </button>
+
+                <a href="/items{% if selected_category_id %}?category_id={{ selected_category_id }}{% endif %}"
+                    class="btn btn-outline-secondary px-3">
+                    Сбросить
+                </a>
+            </div>
+
+        </form>
+
+    </div>
+
+    <!-- ДЕРЕВО КАТЕГОРИЙ И ТАБЛИЦА -->
+    <div class="items-layout">
+
+        <!-- ЛЕВАЯ ПАНЕЛЬ: ДЕРЕВО КАТЕГОРИЙ -->
+        <aside class="items-card category-panel">
+
+            <div class="items-card-title">
+                Категории
+            </div>
+
+            <a href="/items{% if sku or name or barcode %}?{% if sku %}sku={{ sku|urlencode }}{% endif %}{% if name %}{% if sku %}&{% endif %}name={{ name|urlencode }}{% endif %}{% if barcode %}{% if sku or name %}&{% endif %}barcode={{ barcode|urlencode }}{% endif %}{% endif %}"
+                class="category-all {% if not selected_category_id %}active{% endif %}">
+                <span>Все товары</span>
+            </a>
+
+            <ul class="category-tree">
+                {{ render_categories(categories, selected_category_id, sku, name, barcode) }}
+            </ul>
+
+            {% if user.can_edit_items or user.role == "admin" %}
+            <div class="category-add">
+
+                <div class="items-card-title" style="font-size: 14px;">
+                    Новая категория
+                </div>
+
+                <form method="post" action="/categories/create">
+
+                    <div class="mb-2">
+                        <label class="form-label">Название</label>
+                        <input class="form-control" name="name" required maxlength="150"
+                            placeholder="Например, Электроника">
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label">Родительская категория</label>
+                        <select class="form-select" name="parent_id">
+                            <option value="">Корневая категория</option>
+                            {{ category_options(categories, None) }}
+                        </select>
+                    </div>
+
+                    <button class="btn btn-outline-primary w-100" type="submit">
+                        + Создать категорию
+                    </button>
+
+                </form>
+
+            </div>
+            {% endif %}
+
+        </aside>
+
+        <!-- ПРАВАЯ ПАНЕЛЬ: СПИСОК ТОВАРОВ -->
+        <section class="items-card">
+
+            <div class="items-card-title">
+                Список товаров
+                {% if selected_category_id %}
+                <span style="font-size: 13px; color: #8994a5; font-weight: 400;">
+                    — выбрана категория
+                </span>
+                {% endif %}
+            </div>
+
+            <div class="table-responsive">
+
+                <table class="table table-hover items-table">
+
+                    <thead>
+                        <tr>
+                            <th style="width: 45px;">№</th>
+                            <th>Артикул</th>
+                            <th>Наименование</th>
+                            <th>Штрихкод</th>
+                            <th>Категория</th>
+                            <th style="width: 100px;">Действие</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        {% for item in items %}
+                        <tr>
+                            <td>{{ loop.index }}</td>
+
+                            <td class="items-sku">
+                                {{ item.sku }}
+                            </td>
+
+                            <td class="items-name">
+                                {{ item.name }}
+                            </td>
+
+                            <td class="items-barcode">
+                                {{ item.barcode or "—" }}
+                            </td>
+
+                            <td>
+                                {% if item.category %}
+                                <span class="category-badge">
+                                    {{ item.category.name }}
+                                </span>
+                                {% else %}
+                                <span style="color: #a0a9b6;">—</span>
+                                {% endif %}
+                            </td>
+
+                            <td>
+                                {% if user.can_edit_items or user.role == "admin" %}
+                                <button class="btn btn-sm btn-outline-primary items-edit-button" type="button"
+                                    data-bs-toggle="modal" data-bs-target="#editItem{{ item.id }}">
+                                    Изменить
+                                </button>
+                                {% endif %}
+                            </td>
+                        </tr>
+
+                        {% else %}
+                        <tr>
+                            <td colspan="6" class="items-empty">
+                                <div class="mb-2">
+                                    Товары не найдены
+                                </div>
+                                <small>Попробуйте изменить поиск или выбрать другую категорию</small>
+                            </td>
+                        </tr>
+                        {% endfor %}
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        </section>
+
+    </div>
+
 </div>
 
-<!-- Окна редактирования товаров -->
+<!-- ОКНА РЕДАКТИРОВАНИЯ ТОВАРОВ -->
 {% for item in items %}
+
+{% if user.can_edit_items or user.role == "admin" %}
 <div class="modal fade" id="editItem{{ item.id }}" tabindex="-1" aria-hidden="true">
 
-    <div class="modal-dialog">
+    <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
 
             <form method="post" action="/items/{{ item.id }}/edit">
 
                 <div class="modal-header">
                     <h5 class="modal-title">Редактирование товара</h5>
+
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть">
                     </button>
                 </div>
@@ -129,14 +725,22 @@
                         <input class="form-control" name="barcode" value="{{ item.barcode or '' }}" maxlength="100">
                     </div>
 
+                    <div class="mb-3">
+                        <label class="form-label">Категория</label>
+                        <select class="form-select" name="category_id">
+                            <option value="">Без категории</option>
+                            {{ category_options(categories, item.category_id) }}
+                        </select>
+                    </div>
+
                 </div>
 
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
                         Отмена
                     </button>
 
-                    <button type="submit" class="btn btn-primary">
+                    <button type="submit" class="btn btn-primary px-4">
                         Сохранить
                     </button>
                 </div>
@@ -146,6 +750,140 @@
         </div>
     </div>
 </div>
+{% endif %}
+
 {% endfor %}
+
+<!-- ОКНА ПЕРЕИМЕНОВАНИЯ И УДАЛЕНИЯ КАТЕГОРИЙ -->
+{% if user.can_edit_items or user.role == "admin" %}
+
+{% macro category_modals(nodes) %}
+{% for category in nodes %}
+
+<div class="modal fade" id="renameCategory{{ category.id }}" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+
+            <form method="post" action="/categories/{{ category.id }}/rename">
+
+                <div class="modal-header">
+                    <h5 class="modal-title">Переименование категории</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+
+                <div class="modal-body">
+                    <label class="form-label">Название категории</label>
+                    <input class="form-control" name="name" value="{{ category.name }}" required maxlength="150">
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
+                        Отмена
+                    </button>
+                    <button type="submit" class="btn btn-primary">
+                        Сохранить
+                    </button>
+                </div>
+
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="deleteCategory{{ category.id }}" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+
+            <form method="post" action="/categories/{{ category.id }}/delete">
+
+                <div class="modal-header">
+                    <h5 class="modal-title">Удаление категории</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+
+                <div class="modal-body">
+                    Удалить категорию <strong>{{ category.name }}</strong>?
+                    <div class="text-secondary mt-2" style="font-size: 13px;">
+                        Удаление невозможно, если в категории есть товары
+                        или подкатегории.
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
+                        Отмена
+                    </button>
+                    <button type="submit" class="btn btn-danger">
+                        Удалить
+                    </button>
+                </div>
+
+            </form>
+        </div>
+    </div>
+</div>
+
+{{ category_modals(category.children) }}
+
+{% endfor %}
+{% endmacro %}
+
+{{ category_modals(categories) }}
+
+{% endif %}
+
+<script>
+    function toggleCategory(button) {
+        const node = button.closest(".category-node");
+        const children = node.querySelector(":scope > .category-children");
+
+        if (!children) {
+            return;
+        }
+
+        const isHidden = children.style.display === "none";
+
+        children.style.display = isHidden ? "block" : "none";
+        button.querySelector("span").textContent = isHidden ? "▾" : "▸";
+        button.setAttribute("aria-expanded", isHidden ? "true" : "false");
+    }
+
+    document.addEventListener("DOMContentLoaded", function () {
+        const activeLink = document.querySelector(".category-link.active");
+
+        if (!activeLink) {
+            return;
+        }
+
+        let node = activeLink.closest(".category-node");
+
+        while (node) {
+            const parentList = node.parentElement;
+
+            if (parentList && parentList.classList.contains("category-children")) {
+                parentList.style.display = "block";
+
+                const parentNode = parentList.closest(".category-node");
+
+                if (parentNode) {
+                    const button = parentNode.querySelector(
+                        ":scope > .category-line > .category-toggle"
+                    );
+
+                    if (button && !button.classList.contains("empty")) {
+                        button.querySelector("span").textContent = "▾";
+                        button.setAttribute("aria-expanded", "true");
+                    }
+
+                    node = parentNode;
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    });
+</script>
 
 {% endblock %}

@@ -1,0 +1,348 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<style>
+    .putaway-page {
+        width: 100%;
+        margin: 0 auto;
+    }
+
+    .putaway-header {
+        margin-bottom: 24px;
+    }
+
+    .putaway-header h2 {
+        margin-bottom: 6px;
+        font-weight: 700;
+    }
+
+    .putaway-subtitle {
+        color: #6c757d;
+        font-size: 14px;
+    }
+
+    .putaway-card {
+        background: #fff;
+        border: 1px solid #dee2e6;
+        border-radius: 10px;
+        padding: 20px;
+        margin-bottom: 18px;
+    }
+
+    .putaway-card h5 {
+        font-weight: 700;
+        margin-bottom: 16px;
+    }
+
+    .putaway-list {
+        padding-left: 22px;
+        margin-bottom: 0;
+    }
+
+    .putaway-list li {
+        margin-bottom: 10px;
+        line-height: 1.5;
+    }
+
+    .putaway-list li:last-child {
+        margin-bottom: 0;
+    }
+
+    .putaway-status {
+        display: inline-block;
+        padding: 5px 10px;
+        border-radius: 6px;
+        background: #fff3cd;
+        color: #856404;
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    .putaway-status.active {
+        background: #d1e7dd;
+        color: #0f5132;
+    }
+
+    .putaway-note {
+        color: #6c757d;
+        font-size: 13px;
+        margin-top: 12px;
+        margin-bottom: 0;
+    }
+
+    .putaway-rule {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        padding: 12px 0;
+        border-bottom: 1px solid #eee;
+    }
+
+    .putaway-rule:last-child {
+        border-bottom: none;
+    }
+
+    .putaway-rule strong {
+        display: block;
+        margin-bottom: 3px;
+    }
+
+    .putaway-rule small {
+        color: #6c757d;
+    }
+
+    .putaway-setting {
+        padding: 14px 0;
+        border-bottom: 1px solid #eee;
+    }
+
+    .putaway-setting:last-child {
+        border-bottom: none;
+    }
+
+    .putaway-setting strong {
+        display: block;
+        margin-bottom: 4px;
+    }
+
+    .putaway-setting small {
+        color: #6c757d;
+    }
+
+    .putaway-setting .form-check {
+        margin-top: 8px;
+    }
+
+    .putaway-actions {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 18px;
+    }
+
+    @media (max-width: 700px) {
+        .putaway-card {
+            padding: 15px;
+        }
+
+        .putaway-rule {
+            align-items: flex-start;
+            flex-direction: column;
+        }
+    }
+</style>
+
+<div class="putaway-page">
+
+    <div class="putaway-header">
+        <h2>Putaway — размещение товара</h2>
+        <div class="putaway-subtitle">
+            Правила автоматического подбора складских ячеек при поступлении товара.
+        </div>
+    </div>
+
+    <!-- Настройки стратегии -->
+    <div class="putaway-card">
+
+        <h5>Настройки стратегии</h5>
+
+        <form method="post" action="/strategies/putaway">
+
+            <div class="putaway-setting">
+                <strong>Использовать стратегию Putaway</strong>
+                <small>
+                    Включает автоматический подбор ячейки при поступлении товара.
+                </small>
+
+                <div class="form-check form-switch">
+                    <input
+                        class="form-check-input"
+                        type="checkbox"
+                        role="switch"
+                        id="is_enabled"
+                        name="is_enabled"
+                        value="true"
+                        {% if strategy and strategy.is_enabled %}checked{% endif %}
+                    >
+                    <label class="form-check-label" for="is_enabled">
+                        Включить стратегию
+                    </label>
+                </div>
+            </div>
+
+            <div class="putaway-setting">
+                <strong>Использовать ABC-классификацию</strong>
+                <small>
+                    Учитывать класс товара A, B или C при выборе зоны хранения.
+                </small>
+
+                <div class="form-check form-switch">
+                    <input
+                        class="form-check-input"
+                        type="checkbox"
+                        role="switch"
+                        id="abc_enabled"
+                        name="abc_enabled"
+                        value="true"
+                        {% if strategy and strategy.abc_enabled %}checked{% endif %}
+                    >
+                    <label class="form-check-label" for="abc_enabled">
+                        Включить ABC-классификацию
+                    </label>
+                </div>
+            </div>
+
+            <div class="putaway-setting">
+                <strong>Использовать временную ячейку 9999</strong>
+                <small>
+                    Предлагать временное размещение, если подходящих ячеек нет.
+                </small>
+
+                <div class="form-check form-switch">
+                    <input
+                        class="form-check-input"
+                        type="checkbox"
+                        role="switch"
+                        id="use_temporary_location"
+                        name="use_temporary_location"
+                        value="true"
+                        {% if strategy and strategy.use_temporary_location %}checked{% endif %}
+                    >
+                    <label class="form-check-label" for="use_temporary_location">
+                        Разрешить временное размещение
+                    </label>
+                </div>
+            </div>
+
+            <div class="putaway-actions">
+                <button type="submit" class="btn btn-primary">
+                    Сохранить настройки
+                </button>
+            </div>
+
+        </form>
+
+    </div>
+
+    <!-- Приоритет размещения -->
+    <div class="putaway-card">
+        <h5>1. Приоритет размещения товара</h5>
+
+        <ol class="putaway-list">
+            <li>
+                <strong>Сначала искать ячейки с тем же SKU.</strong>
+                Если товар уже хранится на складе, использовать эти ячейки в первую очередь.
+            </li>
+            <li>
+                <strong>Сначала заполнять наиболее занятые ячейки.</strong>
+                Если подходящих ячеек несколько, начинать с ячейки
+                с наименьшим свободным остатком.
+            </li>
+            <li>
+                <strong>Распределять остаток по следующим ячейкам.</strong>
+                Если товар не помещается в одну ячейку, продолжать размещение
+                в других подходящих ячейках.
+            </li>
+        </ol>
+    </div>
+
+    <!-- Поиск свободных ячеек -->
+    <div class="putaway-card">
+        <h5>2. Поиск свободных ячеек</h5>
+
+        <p>Если в ячейках с таким же SKU недостаточно места, использовать следующие приоритеты:</p>
+
+        <ol class="putaway-list">
+            <li>Близость к другим ячейкам с этим SKU.</li>
+            <li>Зона хранения и характеристики товара.</li>
+            <li>Порядок адресов — первая подходящая свободная ячейка.</li>
+        </ol>
+    </div>
+
+    <!-- Ограничения хранения -->
+    <div class="putaway-card">
+        <h5>3. Ограничения хранения</h5>
+
+        <div class="putaway-rule">
+            <div>
+                <strong>Обычная складская ячейка</strong>
+                <small>Только один SKU с положительным остатком.</small>
+            </div>
+            <span class="badge bg-success">Один SKU</span>
+        </div>
+
+        <div class="putaway-rule">
+            <div>
+                <strong>Временная ячейка 9999</strong>
+                <small>Допускается одновременное хранение разных SKU.</small>
+            </div>
+            <span class="badge bg-info text-dark">Несколько SKU</span>
+        </div>
+
+        <p class="putaway-note">
+            Если подходящих ячеек нет, система должна предложить временное размещение в 9999.
+        </p>
+    </div>
+
+    <!-- ABC -->
+    <div class="putaway-card">
+        <h5>4. ABC-классификация</h5>
+
+        <div class="putaway-rule">
+            <div>
+                <strong>ABC-стратегия</strong>
+                <small>Категория товара назначается вручную в карточке номенклатуры.</small>
+            </div>
+
+            {% if strategy and strategy.abc_enabled %}
+                <span class="putaway-status active">Включена</span>
+            {% else %}
+                <span class="putaway-status">Отключена</span>
+            {% endif %}
+        </div>
+
+        <ol class="putaway-list mt-3">
+            <li><strong>A</strong> — размещение ближе к зоне отгрузки.</li>
+            <li><strong>B</strong> — средняя зона хранения.</li>
+            <li><strong>C</strong> — дальняя зона хранения.</li>
+        </ol>
+
+        <p class="putaway-note">
+            Автоматическое определение ABC по оборотам не используется.
+        </p>
+    </div>
+
+    <!-- Контроль размещения -->
+    <div class="putaway-card">
+        <h5>5. Контроль размещения</h5>
+
+        <div class="putaway-rule">
+            <div>
+                <strong>Изменение предложенной ячейки</strong>
+                <small>
+                    Оператор сможет изменить рекомендацию только при наличии
+                    отдельного разрешения.
+                </small>
+            </div>
+            <span class="putaway-status">Предусмотрено</span>
+        </div>
+
+        <div class="putaway-rule">
+            <div>
+                <strong>История размещения</strong>
+                <small>
+                    Сохраняются первоначально предложенная и фактически использованная ячейки.
+                </small>
+            </div>
+            <span class="putaway-status">Предусмотрено</span>
+        </div>
+    </div>
+
+    <a href="/strategies" class="btn btn-outline-secondary">
+        ← Назад к стратегиям WMS
+    </a>
+
+</div>
+
+{% endblock %}

@@ -1,232 +1,745 @@
-{# Наследуем общий шаблон сайта: меню, оформление и подключённые библиотеки. #}
+
 {% extends "base.html" %}
 
-{# Начало основного содержимого страницы. #}
 {% block content %}
 
-{# Заголовок страницы. #}
-<h2 class="mb-4">Структура склада</h2>
+<style>
+    .filter-panel {
+        position: sticky;
+        top: 70px;
+        z-index: 90;
+        background: #fff;
+        border: 1px solid #dce3eb;
+        border-radius: 8px;
+        padding: 10px 14px;
+        margin-bottom: 14px;
+        box-shadow: 0 2px 6px rgba(30, 50, 70, 0.05);
+    }
 
-{% if user.role == "admin" or user.can_create_locations %}
+    .filter-title {
+        font-size: 13px;
+        font-weight: 700;
+        margin-bottom: 8px;
+        color: #34465c;
+    }
 
-<div class="card p-3 mb-4">
-    <h5>Создать одиночную ячейку</h5>
+    .filter-panel .form-label {
+        font-size: 11px;
+        font-weight: 600;
+        color: #64748b;
+        margin-bottom: 3px;
+    }
 
-    <p class="text-secondary">
-        Создание ячейки без привязки к стеллажу, секции и уровню.
-        Например: 9999, ПОЛ-01, ВРЕМ-01.
-    </p>
+    .filter-panel .form-control,
+    .filter-panel .form-select {
+        height: 32px;
+        min-height: 32px;
+        padding: 3px 8px;
+        border: 1px solid #dce3eb;
+        border-radius: 4px;
+        font-size: 12px;
+    }
 
-    <form method="post" action="/locations/single/create">
-        <div class="row g-3">
+    .filter-panel .row {
+        --bs-gutter-x: 10px;
+        --bs-gutter-y: 6px;
+    }
 
-            <div class="col-md-5">
-                <label class="form-label">Адрес ячейки</label>
-                <input
-                    type="text"
-                    name="code"
-                    class="form-control"
-                    maxlength="100"
-                    placeholder="Например, 9999"
-                    required
-                >
+    .filter-panel .btn {
+        height: 32px;
+        padding: 3px 12px;
+        font-size: 12px;
+    }
+
+    .section-card,
+    .creation-card {
+        background: #fff;
+        border: 1px solid #dce3eb;
+        border-radius: 8px;
+        padding: 18px;
+        margin-bottom: 20px;
+    }
+
+    .creation-card {
+        margin-bottom: 18px;
+    }
+
+    .section-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 16px;
+    }
+
+    .section-heading h5,
+    .creation-card h5 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: #34465c;
+    }
+
+    .creation-card h5 {
+        margin-bottom: 12px;
+    }
+
+    .creation-card .form-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: #64748b;
+        margin-bottom: 6px;
+    }
+
+    .creation-card .form-control,
+    .creation-card .form-select {
+        min-height: 39px;
+        font-size: 13px;
+    }
+
+    .creation-description,
+    .result-count {
+        color: #8492a3;
+        font-size: 12px;
+    }
+
+    .locations-table {
+        margin-bottom: 0;
+    }
+
+    .locations-table thead th {
+        padding: 12px 14px;
+        background: #f5f7fa;
+        color: #64748b;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .3px;
+        border-bottom: 1px solid #dce3eb;
+        white-space: nowrap;
+    }
+
+    .locations-table tbody td {
+        padding: 11px 14px;
+        font-size: 13px;
+        border-color: #edf0f4;
+        vertical-align: middle;
+    }
+
+    .locations-table tbody tr:hover {
+        background: #f5f9fd;
+    }
+
+    .location-code {
+        font-weight: 700;
+        color: #315f88;
+        white-space: nowrap;
+    }
+
+    .location-code:hover {
+        color: #1677b8;
+        text-decoration: underline !important;
+    }
+
+    .structure-rack {
+        border: 1px solid #dce3eb;
+        border-radius: 7px;
+        padding: 15px;
+        margin-bottom: 14px;
+    }
+
+    .structure-rack-title {
+        font-size: 15px;
+        font-weight: 700;
+        color: #34465c;
+        margin-bottom: 12px;
+    }
+
+    .structure-section {
+        border: 1px solid #e3e8ef;
+        border-radius: 6px;
+        padding: 13px;
+        margin-top: 10px;
+    }
+
+    .structure-section-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #53657a;
+        margin-bottom: 12px;
+    }
+
+    .structure-level {
+        background: #f5f7fa;
+        border-radius: 6px;
+        padding: 12px;
+        margin-bottom: 9px;
+    }
+
+    .cell-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        justify-content: flex-end;
+    }
+
+    .cell-tag {
+        display: inline-block;
+        padding: 5px 9px;
+        border: 1px solid #d8e3ee;
+        background: #fff;
+        border-radius: 5px;
+        color: #315f88;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .cell-tag:hover {
+        background: #eaf3fb;
+        color: #1677b8;
+        border-color: #a9c8e2;
+    }
+
+    .empty-state {
+        padding: 35px 15px;
+        text-align: center;
+        color: #8492a3;
+        font-size: 13px;
+    }
+
+    .table-responsive {
+        border-radius: 6px;
+    }
+
+    .edit-form {
+        min-width: 520px;
+        padding: 14px;
+        background: #f5f7fa;
+        border: 1px solid #dce3eb;
+        border-radius: 7px;
+        margin-top: 8px;
+    }
+
+    @media (max-width: 700px) {
+        .cell-list {
+            justify-content: flex-start;
+            margin-top: 8px;
+        }
+
+        .filter-panel {
+            padding: 10px;
+        }
+    }
+
+    /* Ширина полей фильтрации */
+    .filter-panel input[name="rack_id"],
+    .filter-panel input[name="section_id"],
+    .filter-panel input[name="level_number"] {
+        width: 75px;
+    }
+
+    .filter-panel input[name="q"] {
+        width: 220px;
+    }
+
+    .filter-panel select[name="storage_type"] {
+        width: 180px;
+    }
+
+    .filter-panel select[name="location_type"] {
+        width: 150px;
+    }
+
+    .filter-panel select[name="active_status"] {
+        width: 130px;
+    }
+</style>
+
+<!-- ПАНЕЛЬ ФИЛЬТРОВ -->
+
+<div class="filter-panel">
+
+    <div class="filter-title">
+        ☷ Поиск и фильтрация
+    </div>
+
+    <form method="get" action="/locations">
+
+        <div class="row g-2 align-items-end flex-nowrap">
+
+            <div class="col-auto">
+                <label class="form-label">Адрес или код ячейки</label>
+                <input type="text" name="q" class="form-control" value="{{ q }}" placeholder="Например, 01-01 или 9999">
             </div>
 
-            <div class="col-md-4">
-                <label class="form-label">Смешанное хранение</label>
-                <select name="allow_mixed" class="form-select">
-                    <option value="false">Запрещено</option>
-                    <option value="true">Разрешено</option>
+            <div class="col-auto">
+                <label class="form-label">Стеллаж</label>
+                <input type="text" name="rack_id" class="form-control" value="{{ selected_rack_id }}" placeholder="Например, 3">
+            </div>
+
+            <div class="col-auto">
+                <label class="form-label">Секция</label>
+                <input type="text" name="section_id" class="form-control" value="{{ selected_section_id }}" placeholder="Например, 2">
+            </div>
+
+            <div class="col-auto">
+                <label class="form-label">Уровень</label>
+                <input type="text" name="level_number" class="form-control" value="{{ selected_level_number }}" placeholder="Например, 1">
+            </div>
+
+            <div class="col-auto">
+                <label class="form-label">Тип хранения</label>
+                <select name="storage_type" class="form-select">
+                    <option value="">Все типы</option>
+                    <option value="single" {% if selected_storage_type=="single" %}selected{% endif %}>Обычное хранение</option>
+                    <option value="mixed" {% if selected_storage_type=="mixed" %}selected{% endif %}>Смешанное хранение</option>
                 </select>
             </div>
 
-            <div class="col-md-3 d-flex align-items-end">
-                <button type="submit" class="btn btn-success w-100">
-                    Создать ячейку
-                </button>
+            <div class="col-auto">
+                <label class="form-label">Тип ячейки</label>
+                <select name="location_type" class="form-select">
+                    <option value="">Все типы</option>
+                    <option value="storage" {% if selected_location_type=="storage" %}selected{% endif %}>Хранение</option>
+                    <option value="receiving" {% if selected_location_type=="receiving" %}selected{% endif %}>Приёмка</option>
+                    <option value="shipping" {% if selected_location_type=="shipping" %}selected{% endif %}>Отгрузка</option>
+                    <option value="buffer" {% if selected_location_type=="buffer" %}selected{% endif %}>Буфер</option>
+                </select>
+            </div>
+
+            <div class="col-auto">
+                <label class="form-label">Статус</label>
+                <select name="active_status" class="form-select">
+                    <option value="">Все</option>
+                    <option value="active" {% if selected_active_status=="active" %}selected{% endif %}>Активные</option>
+                    <option value="inactive" {% if selected_active_status=="inactive" %}selected{% endif %}>Неактивные</option>
+                </select>
             </div>
 
         </div>
+
+        <div class="d-flex flex-wrap gap-2 mt-2 align-items-center">
+
+            <button type="submit" class="btn btn-primary px-4">
+                Найти
+            </button>
+
+            <a href="/locations" class="btn btn-outline-secondary px-4">
+                Сбросить
+            </a>
+
+            <span class="ms-auto text-secondary small">
+                Найдено ячеек: {{ total_count }}
+            </span>
+
+        </div>
+
     </form>
+
 </div>
 
-{% endif %}
+<!-- ТАБЛИЦА ЯЧЕЕК -->
 
+<div class="section-card">
 
-{# ============================================================
-БЛОК 1. МАССОВОЕ СОЗДАНИЕ СТРУКТУРЫ
-Позволяет одновременно создать стеллажи, секции,
-уровни и ячейки по заданным параметрам.
-============================================================ #}
+    <div class="section-heading">
+        <h5>Список ячеек</h5>
+        <span class="result-count">Найдено: {{ total_count }}</span>
+    </div>
+
+    {% if locations %}
+
+    <div class="table-responsive">
+        <table class="table table-hover locations-table">
+
+            <thead>
+                <tr>
+                    <th>Адрес ячейки</th>
+                    <th>Стеллаж</th>
+                    <th>Секция</th>
+                    <th>Уровень</th>
+                    <th>Тип ячейки</th>
+                    <th>Зона</th>
+                    <th>Тип хранения</th>
+                    <th>Статус</th>
+                    <th>Настройки</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for loc in locations %}
+                <tr>
+
+                    <td>
+                        <a href="/locations/{{ loc.id }}" class="location-code text-decoration-none">
+                            {{ loc.code }}
+                        </a>
+                    </td>
+
+                    {% if loc.level %}
+                    <td>{{ "%02d"|format(loc.level.section.rack.number) }}</td>
+                    <td>{{ "%02d"|format(loc.level.section.number) }}</td>
+                    <td>{{ "%02d"|format(loc.level.number) }}</td>
+                    {% else %}
+                    <td colspan="3" class="text-secondary">Одиночная ячейка</td>
+                    {% endif %}
+
+                    <td>
+                        {% if loc.location_type == "receiving" %}
+                        Приёмка
+                        {% elif loc.location_type == "shipping" %}
+                        Отгрузка
+                        {% elif loc.location_type == "buffer" %}
+                        Буфер
+                        {% else %}
+                        Хранение
+                        {% endif %}
+                    </td>
+
+                    <td>{{ loc.zone or "—" }}</td>
+
+                    <td>
+                        {% if loc.allow_mixed %}
+                        <span class="badge bg-success-subtle text-success">Смешанное</span>
+                        {% else %}
+                        <span class="badge bg-secondary-subtle text-secondary">Обычное</span>
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {% if loc.is_active %}
+                        <span class="badge bg-success-subtle text-success">Активна</span>
+                        {% else %}
+                        <span class="badge bg-danger-subtle text-danger">Неактивна</span>
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {% if user.role == "admin" or user.can_create_locations %}
+                        <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse"
+                            data-bs-target="#edit-location-{{ loc.id }}">
+                            Изменить
+                        </button>
+                        {% else %}
+                        —
+                        {% endif %}
+                    </td>
+
+                </tr>
+
+                {% if user.role == "admin" or user.can_create_locations %}
+                <tr>
+                    <td colspan="9" class="p-0 border-0">
+                        <div class="collapse" id="edit-location-{{ loc.id }}">
+                            <form method="post" action="/locations/{{ loc.id }}/edit" class="edit-form">
+
+                                <div class="row g-3">
+
+                                    <div class="col-md-4">
+                                        <label class="form-label">Адрес ячейки</label>
+                                        <input type="text" name="code" class="form-control" value="{{ loc.code }}" maxlength="100" required>
+                                    </div>
+
+                                    <div class="col-md-4">
+                                        <label class="form-label">Тип ячейки</label>
+                                        <select name="location_type" class="form-select">
+                                            <option value="storage" {% if loc.location_type=="storage" %}selected{% endif %}>Хранение</option>
+                                            <option value="receiving" {% if loc.location_type=="receiving" %}selected{% endif %}>Приёмка</option>
+                                            <option value="shipping" {% if loc.location_type=="shipping" %}selected{% endif %}>Отгрузка</option>
+                                            <option value="buffer" {% if loc.location_type=="buffer" %}selected{% endif %}>Буфер</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="col-md-4">
+                                        <label class="form-label">Зона</label>
+                                        <input type="text" name="zone" class="form-control" value="{{ loc.zone or '' }}">
+                                    </div>
+
+                                    <div class="col-md-3">
+                                        <label class="form-label">Максимальный вес, кг</label>
+                                        <input type="number" name="max_weight_kg" class="form-control" min="0.01" step="0.01"
+                                            value="{{ loc.max_weight_kg if loc.max_weight_kg is not none else '' }}">
+                                    </div>
+
+                                    <div class="col-md-3">
+                                        <label class="form-label">Ширина, см</label>
+                                        <input type="number" name="width_cm" class="form-control" min="0.01" step="0.01"
+                                            value="{{ loc.width_cm if loc.width_cm is not none else '' }}">
+                                    </div>
+
+                                    <div class="col-md-3">
+                                        <label class="form-label">Высота, см</label>
+                                        <input type="number" name="height_cm" class="form-control" min="0.01" step="0.01"
+                                            value="{{ loc.height_cm if loc.height_cm is not none else '' }}">
+                                    </div>
+
+                                    <div class="col-md-3">
+                                        <label class="form-label">Длина, см</label>
+                                        <input type="number" name="length_cm" class="form-control" min="0.01" step="0.01"
+                                            value="{{ loc.length_cm if loc.length_cm is not none else '' }}">
+                                    </div>
+
+                                    <div class="col-md-4">
+                                        <label class="form-label">Смешанное хранение</label>
+                                        <select name="allow_mixed" class="form-select">
+                                            <option value="false" {% if not loc.allow_mixed %}selected{% endif %}>Запрещено</option>
+                                            <option value="true" {% if loc.allow_mixed %}selected{% endif %}>Разрешено</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="col-md-4">
+                                        <label class="form-label">Статус</label>
+                                        <select name="is_active" class="form-select">
+                                            <option value="true" {% if loc.is_active %}selected{% endif %}>Активна</option>
+                                            <option value="false" {% if not loc.is_active %}selected{% endif %}>Неактивна</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="col-md-4 d-flex align-items-end">
+                                        <button type="submit" class="btn btn-primary w-100">
+                                            Сохранить изменения
+                                        </button>
+                                    </div>
+
+                                </div>
+
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% endif %}
+
+                {% endfor %}
+            </tbody>
+
+        </table>
+    </div>
+
+    {% else %}
+
+    <div class="empty-state">
+        По заданным условиям ячейки не найдены.
+    </div>
+
+    {% endif %}
+
+</div>
+
+<!-- СОЗДАНИЕ ЯЧЕЕК И СТРУКТУРЫ -->
 
 {% if user.role == "admin" or user.can_create_locations %}
 
-<div class="card p-3 mb-4">
+<div class="section-card">
 
-    {# Название блока. #}
-    <h5>Массовое создание структуры</h5>
+    <div class="section-heading">
+        <h5>Создание и настройка склада</h5>
+    </div>
 
-    {# Пояснение пользователю о работе генератора. #}
-    <p class="text-secondary">
-        Генератор добавит недостающие стеллажи, секции,
-        уровни и ячейки. Существующие адреса сохранятся.
-    </p>
+    <!-- ОДИНОЧНАЯ ЯЧЕЙКА -->
 
-    {#
-    Форма отправляет данные методом POST
-    на серверный маршрут /locations/generate-structure.
-    Именно этот маршрут выполняет создание структуры в базе данных.
-    #}
-    <form method="post" action="/locations/generate-structure">
+    <div class="creation-card">
 
-        <div class="row g-3">
+        <h5>Создать одиночную ячейку</h5>
 
-            {# Количество стеллажей, которые нужно создать. #}
-            <div class="col-md-3">
-                <label class="form-label">Количество стеллажей</label>
+        <p class="creation-description">
+            Создание ячейки без привязки к стеллажу, секции и уровню.
+        </p>
 
-                <input type="number" name="racks_count" class="form-control" min="1" value="10" required>
+        <form method="post" action="/locations/single/create">
+
+            <div class="row g-3">
+
+                <div class="col-md-4">
+                    <label class="form-label">Адрес ячейки</label>
+                    <input type="text" name="code" class="form-control" maxlength="100" placeholder="Например, 9999" required>
+                </div>
+
+                <div class="col-md-4">
+                    <label class="form-label">Тип ячейки</label>
+                    <select name="location_type" class="form-select">
+                        <option value="storage">Хранение</option>
+                        <option value="receiving">Приёмка</option>
+                        <option value="shipping">Отгрузка</option>
+                        <option value="buffer">Буфер</option>
+                    </select>
+                </div>
+
+                <div class="col-md-4">
+                    <label class="form-label">Зона склада</label>
+                    <input type="text" name="zone" class="form-control" maxlength="100" placeholder="Например, A">
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Максимальный вес, кг</label>
+                    <input type="number" name="max_weight_kg" class="form-control" min="0.01" step="0.01">
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Ширина, см</label>
+                    <input type="number" name="width_cm" class="form-control" min="0.01" step="0.01">
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Высота, см</label>
+                    <input type="number" name="height_cm" class="form-control" min="0.01" step="0.01">
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Длина, см</label>
+                    <input type="number" name="length_cm" class="form-control" min="0.01" step="0.01">
+                </div>
+
+                <div class="col-md-4">
+                    <label class="form-label">Смешанное хранение</label>
+                    <select name="allow_mixed" class="form-select">
+                        <option value="false">Запрещено</option>
+                        <option value="true">Разрешено</option>
+                    </select>
+                </div>
+
+                <div class="col-md-4 d-flex align-items-end">
+                    <button type="submit" class="btn btn-success w-100">
+                        Создать ячейку
+                    </button>
+                </div>
+
             </div>
 
-            {# Количество секций в каждом стеллаже. #}
-            <div class="col-md-3">
-                <label class="form-label">Секций в стеллаже</label>
+        </form>
 
-                <input type="number" name="sections_count" class="form-control" min="1" value="10" required>
+    </div>
+
+    <!-- МАССОВОЕ СОЗДАНИЕ -->
+
+    <div class="creation-card">
+
+        <h5>Массовое создание структуры</h5>
+
+        <p class="creation-description">
+            Генератор добавит недостающие стеллажи, секции,
+            уровни и ячейки. Существующие адреса сохранятся.
+        </p>
+
+        <form method="post" action="/locations/generate-structure">
+
+            <div class="row g-3">
+
+                <div class="col-md-3">
+                    <label class="form-label">Количество стеллажей</label>
+                    <input type="number" name="racks_count" class="form-control" min="1" value="10" required>
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Секций в стеллаже</label>
+                    <input type="number" name="sections_count" class="form-control" min="1" value="10" required>
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Уровней в секции</label>
+                    <input type="number" name="levels_count" class="form-control" min="1" value="4" required>
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Ячеек на уровне</label>
+                    <input type="number" name="cells_count" class="form-control" min="1" value="4" required>
+                </div>
+
             </div>
 
-            {# Количество уровней в каждой секции. #}
-            <div class="col-md-3">
-                <label class="form-label">Уровней в секции</label>
-
-                <input type="number" name="levels_count" class="form-control" min="1" value="4" required>
-            </div>
-
-            {# Количество ячеек на каждом уровне. #}
-            <div class="col-md-3">
-                <label class="form-label">Ячеек на уровне</label>
-
-                <input type="number" name="cells_count" class="form-control" min="1" value="4" required>
-            </div>
-
-        </div>
-
-        {#
-        Кнопка запуска массового создания.
-        confirm показывает дополнительное окно подтверждения,
-        чтобы пользователь случайно не запустил генерацию.
-        #}
-        <button class="btn btn-primary mt-3"
-            onclick="return confirm('Дополнить структуру склада по указанным параметрам?')">
-            Создать структуру
-        </button>
-
-    </form>
-</div>
-
-
-{# ============================================================
-БЛОК 2. ДОБАВЛЕНИЕ ОТДЕЛЬНОГО СТЕЛЛАЖА
-Позволяет создать один стеллаж и сразу указать,
-сколько секций должно в нём находиться.
-============================================================ #}
-
-<div class="card p-3 mb-4">
-
-    <h5>Добавить стеллаж</h5>
-
-    {# Отправляем данные на серверный маршрут /racks/create. #}
-    <form method="post" action="/racks/create" class="row g-3">
-
-        {# Номер нового стеллажа. #}
-        <div class="col-md-4">
-            <label class="form-label">Номер стеллажа</label>
-
-            <input type="number" name="number" class="form-control" min="1" required>
-        </div>
-
-        {# Количество секций, которые будут созданы в стеллаже. #}
-        <div class="col-md-4">
-            <label class="form-label">Количество секций</label>
-
-            <input type="number" name="sections_count" class="form-control" min="1" value="10" required>
-        </div>
-
-        {# Кнопка отправки формы. #}
-        <div class="col-md-4 d-flex align-items-end">
-            <button class="btn btn-success w-100">
-                Создать стеллаж
+            <button type="submit" class="btn btn-primary mt-3"
+                onclick="return confirm('Дополнить структуру склада по указанным параметрам?')">
+                Создать структуру
             </button>
-        </div>
 
-    </form>
+        </form>
+
+    </div>
+
+    <!-- ДОБАВЛЕНИЕ СТЕЛЛАЖЕЙ ДИАПАЗОНОМ -->
+
+    <div class="creation-card">
+
+        <h5>Добавить стеллажи</h5>
+
+        <p class="creation-description">
+            Можно создать сразу несколько стеллажей.
+            Уже существующие номера будут пропущены.
+            Например, диапазон 11–15 добавит пять стеллажей.
+        </p>
+
+        <form method="post" action="/racks/create" class="row g-3">
+
+            <div class="col-md-3">
+                <label class="form-label">С номера</label>
+                <input type="number" name="number_from" class="form-control" min="1" max="999" placeholder="Например, 11" required>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">По номер</label>
+                <input type="number" name="number_to" class="form-control" min="1" max="999" placeholder="Например, 15" required>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Секций в каждом стеллаже</label>
+                <input type="number" name="sections_count" class="form-control" min="1" max="999" value="10" required>
+            </div>
+
+            <div class="col-md-3 d-flex align-items-end">
+                <button type="submit" class="btn btn-success w-100"
+                    onclick="return confirm('Создать недостающие стеллажи указанного диапазона?')">
+                    Создать стеллажи
+                </button>
+            </div>
+
+        </form>
+
+    </div>
+
 </div>
 
 {% endif %}
 
+<!-- ДЕРЕВО СТРУКТУРЫ СКЛАДА -->
 
-{# ============================================================
-БЛОК 3. ОТОБРАЖЕНИЕ СТЕЛЛАЖЕЙ И ИХ СТРУКТУРЫ
-Показывает созданные стеллажи, секции, уровни и ячейки.
-Здесь также находятся формы добавления уровней и ячеек.
-============================================================ #}
+<div class="section-card">
 
-<div class="card p-3">
+    <div class="section-heading">
+        <h5>Структура склада</h5>
+        <span class="result-count">Стеллажи, секции, уровни и ячейки</span>
+    </div>
 
-    <h5 class="mb-3">Стеллажи и ячейки</h5>
-
-    {#
-    Цикл проходит по всем стеллажам,
-    полученным из базы данных.
-    rack — текущий стеллаж в цикле.
-    #}
     {% for rack in racks %}
 
-    <div class="border rounded p-3 mb-3">
+    <div class="structure-rack">
 
-        {#
-        Вывод номера стеллажа.
-        Формат %02d означает минимум две цифры:
-        1 превращается в 01, 2 — в 02.
-        #}
-        <h5>Стеллаж {{ "%02d"|format(rack.number) }}</h5>
+        <div class="structure-rack-title">
+            Стеллаж {{ "%02d"|format(rack.number) }}
+        </div>
 
-        {#
-        Вложенный цикл выводит только те секции,
-        которые принадлежат текущему стеллажу.
-        Связь проверяется по rack_id.
-        #}
         {% for section in sections if section.rack_id == rack.id %}
 
-        <div class="border rounded p-3 mt-3">
+        <div class="structure-section">
 
-            {# Номер секции с отображением двух цифр. #}
-            <h6>Секция {{ "%02d"|format(section.number) }}</h6>
+            <div class="structure-section-title">
+                Секция {{ "%02d"|format(section.number) }}
+            </div>
 
-
-            {# ==================================================
-            БЛОК 3.1. СОЗДАНИЕ УРОВНЕЙ
-            Позволяет добавить необходимое количество
-            уровней в выбранную секцию.
-            ================================================== #}
-
-            {#
-            В URL передаётся ID конкретной секции.
-            Серверный маршрут:
-            /sections/{section.id}/levels/create
-            #}
             {% if user.role == "admin" or user.can_create_locations %}
+
             <form method="post" action="/sections/{{ section.id }}/levels/create" class="row g-2 mb-3">
 
-                {# Количество уровней для создания. #}
-                <div class="col-md-5">
-                    <input type="number" name="levels_count" class="form-control" min="1"
-                        placeholder="Количество уровней" required>
+                <div class="col-md-3">
+                    <input type="number" name="level_from" class="form-control form-control-sm" min="1" max="999" placeholder="С уровня" required>
                 </div>
 
-                {# Отправка формы создания уровней. #}
+                <div class="col-md-3">
+                    <input type="number" name="level_to" class="form-control form-control-sm" min="1" max="999" placeholder="По уровень" required>
+                </div>
+
                 <div class="col-md-4">
-                    <button class="btn btn-outline-primary">
+                    <button type="submit" class="btn btn-sm btn-outline-primary"
+                        onclick="return confirm('Добавить недостающие уровни?')">
                         Создать уровни
                     </button>
                 </div>
@@ -235,76 +748,36 @@
 
             {% endif %}
 
-
-            {#
-            Цикл выводит уровни только текущей секции.
-            Проверка section_id связывает уровень с секцией.
-            #}
             {% for level in levels if level.section_id == section.id %}
 
-            <div class="bg-light rounded p-2 mb-2">
+            <div class="structure-level">
 
-                {#
-                Заголовок уровня и список его ячеек.
-                Используется flex-разметка:
-                слева номер уровня, справа адреса ячеек.
-                #}
-                <div class="d-flex justify-content-between align-items-center">
+                <div class="d-flex justify-content-between align-items-center flex-wrap">
 
-                    {# Номер уровня в формате из двух цифр. #}
-                    <strong>
-                        Уровень {{ "%02d"|format(level.number) }}
-                    </strong>
+                    <strong>Уровень {{ "%02d"|format(level.number) }}</strong>
 
-                    {#
-                    Выводим адреса всех ячеек,
-                    у которых level_id равен ID текущего уровня.
-                    #}
-                    <span class="text-secondary">
+                    <div class="cell-list">
 
-                        {# Перебираем ячейки текущего уровня. #}
-                        {% for loc in locations if loc.level_id == level.id %}
-
-                        {# Выводим адрес ячейки. #}
-                        {{ loc.code }}
-
-                        {#
-                        Между адресами ставим запятую,
-                        но после последнего адреса её нет.
-                        #}
-                        {% if not loop.last %}, {% endif %}
-
-                        {# Если ячеек нет, показываем сообщение. #}
+                        {% for loc in all_locations if loc.level_id == level.id %}
+                        <a href="/locations/{{ loc.id }}" class="cell-tag text-decoration-none">
+                            {{ loc.code }}
+                        </a>
                         {% else %}
-                        Ячеек пока нет
-
+                        <span class="text-secondary small">Ячеек пока нет</span>
                         {% endfor %}
 
-                    </span>
-                </div>
-
-
-                {# ==================================================
-                БЛОК 3.2. СОЗДАНИЕ ЯЧЕЕК
-                Добавляет указанное количество ячеек
-                на выбранный уровень.
-                ================================================== #}
-
-                {#
-                В URL передаётся ID уровня.
-                Серверный маршрут:
-                /levels/{level.id}/locations/create
-                #}
-                {% if user.role == "admin" or user.can_create_locations %}
-                <form method="post" action="/levels/{{ level.id }}/locations/create" class="row g-2 mt-2">
-
-                    {# Количество ячеек для создания. #}
-                    <div class="col-md-5">
-                        <input type="number" name="cells_count" class="form-control" min="1"
-                            placeholder="Количество ячеек" required>
                     </div>
 
-                    {# Кнопка создания ячеек. #}
+                </div>
+
+                {% if user.role == "admin" or user.can_create_locations %}
+
+                <form method="post" action="/levels/{{ level.id }}/locations/create" class="row g-2 mt-2">
+
+                    <div class="col-md-5">
+                        <input type="number" name="cells_count" class="form-control form-control-sm" min="1" placeholder="Количество ячеек" required>
+                    </div>
+
                     <div class="col-md-4">
                         <button class="btn btn-sm btn-outline-success">
                             Создать ячейки
@@ -312,80 +785,111 @@
                     </div>
 
                 </form>
+
                 {% endif %}
 
             </div>
 
-            {# Конец цикла уровней. #}
             {% endfor %}
 
         </div>
 
-        {# Конец цикла секций. #}
         {% endfor %}
 
     </div>
 
-    {#
-    Этот блок выполняется, если цикл racks не нашёл
-    ни одного стеллажа.
-    #}
     {% else %}
 
-    <p class="text-secondary">Стеллажи пока не созданы.</p>
+    <div class="empty-state">Стеллажи пока не созданы.</div>
 
-    {# Конец цикла стеллажей. #}
     {% endfor %}
 
 </div>
 
+<!-- ОДИНОЧНЫЕ ЯЧЕЙКИ -->
+
 {% set single_locations = locations | selectattr("level_id", "none") | list %}
 
-<div class="card p-3 mt-4">
-    <h5 class="mb-3">Одиночные ячейки</h5>
+<div class="section-card">
+
+    <div class="section-heading">
+        <h5>Одиночные ячейки</h5>
+        <span class="result-count">Найдено: {{ single_locations | length }}</span>
+    </div>
 
     {% if single_locations %}
-        <div class="table-responsive">
-            <table class="table table-striped table-hover align-middle">
-                <thead>
-                    <tr>
-                        <th>Адрес</th>
-                        <th>Смешанное хранение</th>
-                    </tr>
-                </thead>
 
-                <tbody>
-                    {% for loc in single_locations %}
-                        <tr>
-                            <td><strong>{{ loc.code }}</strong></td>
-                            <td>
-                                {% if loc.allow_mixed %}
-                                    <span class="badge bg-success">Разрешено</span>
-                                {% else %}
-                                    <span class="badge bg-secondary">Запрещено</span>
-                                {% endif %}
-                            </td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
+    <div class="table-responsive">
+
+        <table class="table table-hover locations-table">
+
+            <thead>
+                <tr>
+                    <th>Адрес</th>
+                    <th>Тип ячейки</th>
+                    <th>Зона</th>
+                    <th>Смешанное хранение</th>
+                    <th>Статус</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                {% for loc in single_locations %}
+
+                <tr>
+                    <td>
+                        <a href="/locations/{{ loc.id }}" class="location-code text-decoration-none">
+                            {{ loc.code }}
+                        </a>
+                    </td>
+
+                    <td>
+                        {% if loc.location_type == "receiving" %}Приёмка
+                        {% elif loc.location_type == "shipping" %}Отгрузка
+                        {% elif loc.location_type == "buffer" %}Буфер
+                        {% else %}Хранение{% endif %}
+                    </td>
+
+                    <td>{{ loc.zone or "—" }}</td>
+
+                    <td>
+                        {% if loc.allow_mixed %}
+                        <span class="badge bg-success-subtle text-success">Разрешено</span>
+                        {% else %}
+                        <span class="badge bg-secondary-subtle text-secondary">Запрещено</span>
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {% if loc.is_active %}
+                        <span class="badge bg-success-subtle text-success">Активна</span>
+                        {% else %}
+                        <span class="badge bg-danger-subtle text-danger">Неактивна</span>
+                        {% endif %}
+                    </td>
+                </tr>
+
+                {% endfor %}
+
+            </tbody>
+
+        </table>
+
+    </div>
+
     {% else %}
-        <p class="text-secondary mb-0">
-            Одиночных ячеек пока нет.
-        </p>
+
+    <div class="empty-state">
+        Одиночных ячеек по выбранным условиям нет.
+    </div>
+
     {% endif %}
-</div>
-{# ============================================================
-БЛОК 4. ОБЩЕЕ КОЛИЧЕСТВО ЯЧЕЕК
-total_count передаётся из Python-маршрута.
-Показывает общее число созданных ячеек.
-============================================================ #}
 
-<div class="mt-3 text-secondary">
-    Всего создано ячеек: {{ total_count }}
 </div>
 
+<div class="text-secondary small mt-3 mb-2">
+    Показано ячеек: {{ total_count }} из {{ all_count }}
+</div>
 
-{# Завершение основного содержимого страницы. #}
 {% endblock %}

@@ -1,0 +1,631 @@
+
+{% extends "base.html" %}
+
+{% block content %}
+
+<style>
+    .detail-page {
+        padding: 4px;
+    }
+
+    .detail-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 18px;
+    }
+
+    .detail-title {
+        font-size: 22px;
+        font-weight: 700;
+        color: #26364a;
+        margin: 0;
+    }
+
+    .detail-subtitle {
+        color: #778496;
+        font-size: 13px;
+        margin-top: 4px;
+    }
+
+    .detail-card {
+        background: #fff;
+        border: 1px solid #dfe5ec;
+        border-radius: 9px;
+        padding: 18px;
+        margin-bottom: 16px;
+        box-shadow: 0 2px 6px rgba(30, 50, 70, .04);
+    }
+
+    .detail-card-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #34445a;
+        border-bottom: 1px solid #e8edf2;
+        padding-bottom: 10px;
+        margin-bottom: 14px;
+    }
+
+    .detail-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 14px;
+    }
+
+    .detail-field-label {
+        font-size: 11px;
+        color: #8793a2;
+        margin-bottom: 5px;
+    }
+
+    .detail-field-value {
+        font-size: 14px;
+        font-weight: 600;
+        color: #29394e;
+    }
+
+    .detail-code {
+        font-size: 25px;
+        font-weight: 700;
+        color: #1d5e91;
+        letter-spacing: .5px;
+    }
+
+    .detail-table {
+        font-size: 13px;
+        margin-bottom: 0;
+    }
+
+    .detail-table thead th {
+        background: #f3f6f9;
+        color: #536276;
+        font-weight: 600;
+        white-space: nowrap;
+        border-bottom: 1px solid #dfe5ec;
+    }
+
+    .detail-table td,
+    .detail-table th {
+        padding: 9px 11px;
+        vertical-align: middle;
+    }
+
+    .detail-empty {
+        color: #8995a3;
+        font-size: 13px;
+        padding: 12px 0;
+    }
+
+    .detail-badge {
+        display: inline-block;
+        padding: 4px 9px;
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+
+    .badge-active {
+        background: #e4f5eb;
+        color: #21834d;
+    }
+
+    .badge-inactive {
+        background: #fce9e9;
+        color: #b83d3d;
+    }
+
+    .badge-mixed {
+        background: #e8f1fb;
+        color: #28639a;
+    }
+
+    .badge-single {
+        background: #f0f1f3;
+        color: #596575;
+    }
+
+    .detail-actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .settings-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+        gap: 13px;
+    }
+
+    .settings-field label {
+        display: block;
+        font-size: 11px;
+        color: #68778a;
+        margin-bottom: 5px;
+        font-weight: 600;
+    }
+
+    .settings-field .form-control,
+    .settings-field .form-select {
+        height: 36px;
+        font-size: 13px;
+        border-color: #dce3eb;
+    }
+
+    .settings-switches {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+        margin-top: 17px;
+    }
+
+    .settings-switches .form-check-label {
+        font-size: 13px;
+        color: #34445a;
+    }
+
+    .settings-footer {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 18px;
+        padding-top: 14px;
+        border-top: 1px solid #e8edf2;
+    }
+
+    @media (max-width: 700px) {
+        .detail-card {
+            padding: 13px;
+        }
+
+        .detail-title {
+            font-size: 19px;
+        }
+    }
+</style>
+
+<div class="detail-page">
+
+    <div class="detail-header">
+
+        <div>
+            <h2 class="detail-title">Карточка складской ячейки</h2>
+            <div class="detail-subtitle">
+                Подробная информация о месте хранения
+            </div>
+        </div>
+
+        <div class="detail-actions">
+            <a href="/locations" class="btn btn-outline-secondary btn-sm">
+                ← К структуре склада
+            </a>
+        </div>
+
+    </div>
+
+    <!-- Основная информация -->
+    <div class="detail-card">
+
+        <div class="detail-card-title">
+            Основные данные
+        </div>
+
+        <div class="detail-grid">
+
+            <div>
+                <div class="detail-field-label">Код ячейки</div>
+                <div class="detail-code">{{ location.code }}</div>
+            </div>
+
+            <div>
+                <div class="detail-field-label">Тип ячейки</div>
+                <div class="detail-field-value">
+                    {% if location.location_type == "storage" %}
+                        Хранение
+                    {% elif location.location_type == "receiving" %}
+                        Приёмка
+                    {% elif location.location_type == "shipping" %}
+                        Отгрузка
+                    {% elif location.location_type == "buffer" %}
+                        Буфер
+                    {% else %}
+                        {{ location.location_type }}
+                    {% endif %}
+                </div>
+            </div>
+
+            <div>
+                <div class="detail-field-label">Статус</div>
+                <div class="detail-field-value">
+                    {% if location.is_active %}
+                        <span class="detail-badge badge-active">Активна</span>
+                    {% else %}
+                        <span class="detail-badge badge-inactive">Неактивна</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div>
+                <div class="detail-field-label">Зона</div>
+                <div class="detail-field-value">
+                    {{ location.zone or "Не указана" }}
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Настройки ячейки -->
+    {% if can_edit_location %}
+
+    <div class="detail-card">
+
+        <div class="detail-card-title">
+            Настройки ячейки
+        </div>
+
+        <form method="post" action="/locations/{{ location.id }}/update">
+
+            <div class="settings-grid">
+
+                <div class="settings-field">
+                    <label for="code">Код ячейки</label>
+                    <input
+                        type="text"
+                        class="form-control"
+                        id="code"
+                        name="code"
+                        value="{{ location.code }}"
+                        required
+                    >
+                </div>
+
+                <div class="settings-field">
+                    <label for="location_type">Тип ячейки</label>
+                    <select
+                        class="form-select"
+                        id="location_type"
+                        name="location_type"
+                    >
+                        <option value="storage" {% if location.location_type == "storage" %}selected{% endif %}>
+                            Хранение
+                        </option>
+                        <option value="receiving" {% if location.location_type == "receiving" %}selected{% endif %}>
+                            Приёмка
+                        </option>
+                        <option value="shipping" {% if location.location_type == "shipping" %}selected{% endif %}>
+                            Отгрузка
+                        </option>
+                        <option value="buffer" {% if location.location_type == "buffer" %}selected{% endif %}>
+                            Буфер
+                        </option>
+                    </select>
+                </div>
+
+                <div class="settings-field">
+                    <label for="zone">Зона склада</label>
+                    <input
+                        type="text"
+                        class="form-control"
+                        id="zone"
+                        name="zone"
+                        value="{{ location.zone or '' }}"
+                        placeholder="Например: Зона А"
+                    >
+                </div>
+
+                <div class="settings-field">
+                    <label for="max_weight_kg">Максимальный вес, кг</label>
+                    <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        class="form-control"
+                        id="max_weight_kg"
+                        name="max_weight_kg"
+                        value="{{ location.max_weight_kg if location.max_weight_kg is not none else '' }}"
+                    >
+                </div>
+
+                <div class="settings-field">
+                    <label for="width_cm">Ширина, см</label>
+                    <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        class="form-control"
+                        id="width_cm"
+                        name="width_cm"
+                        value="{{ location.width_cm if location.width_cm is not none else '' }}"
+                    >
+                </div>
+
+                <div class="settings-field">
+                    <label for="height_cm">Высота, см</label>
+                    <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        class="form-control"
+                        id="height_cm"
+                        name="height_cm"
+                        value="{{ location.height_cm if location.height_cm is not none else '' }}"
+                    >
+                </div>
+
+                <div class="settings-field">
+                    <label for="length_cm">Длина, см</label>
+                    <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        class="form-control"
+                        id="length_cm"
+                        name="length_cm"
+                        value="{{ location.length_cm if location.length_cm is not none else '' }}"
+                    >
+                </div>
+
+            </div>
+
+            <div class="settings-switches">
+
+                <div class="form-check">
+                    <input
+                        class="form-check-input"
+                        type="checkbox"
+                        id="allow_mixed"
+                        name="allow_mixed"
+                        value="true"
+                        {% if location.allow_mixed %}checked{% endif %}
+                    >
+                    <label class="form-check-label" for="allow_mixed">
+                        Разрешить смешанное хранение разных товаров
+                    </label>
+                </div>
+
+                <div class="form-check">
+                    <input
+                        class="form-check-input"
+                        type="checkbox"
+                        id="is_active"
+                        name="is_active"
+                        value="true"
+                        {% if location.is_active %}checked{% endif %}
+                    >
+                    <label class="form-check-label" for="is_active">
+                        Ячейка активна
+                    </label>
+                </div>
+
+            </div>
+
+            <div class="settings-footer">
+                <button type="submit" class="btn btn-primary btn-sm px-4">
+                    Сохранить настройки
+                </button>
+            </div>
+
+        </form>
+
+    </div>
+
+    {% endif %}
+
+    <!-- Расположение -->
+    <div class="detail-card">
+
+        <div class="detail-card-title">
+            Расположение в структуре склада
+        </div>
+
+        <div class="detail-grid">
+
+            <div>
+                <div class="detail-field-label">Стеллаж</div>
+                <div class="detail-field-value">
+                    {{ "%02d"|format(rack_number) if rack_number is not none else "—" }}
+                </div>
+            </div>
+
+            <div>
+                <div class="detail-field-label">Секция</div>
+                <div class="detail-field-value">
+                    {{ "%02d"|format(section_number) if section_number is not none else "—" }}
+                </div>
+            </div>
+
+            <div>
+                <div class="detail-field-label">Уровень</div>
+                <div class="detail-field-value">
+                    {{ "%02d"|format(level_number) if level_number is not none else "—" }}
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Вместимость -->
+    <div class="detail-card">
+
+        <div class="detail-card-title">
+            Вместимость и габариты
+        </div>
+
+        <div class="detail-grid">
+
+            <div>
+                <div class="detail-field-label">Максимальный вес</div>
+                <div class="detail-field-value">
+                    {{ location.max_weight_kg if location.max_weight_kg is not none else "—" }}
+                    {% if location.max_weight_kg is not none %}кг{% endif %}
+                </div>
+            </div>
+
+            <div>
+                <div class="detail-field-label">Ширина</div>
+                <div class="detail-field-value">
+                    {{ location.width_cm if location.width_cm is not none else "—" }}
+                    {% if location.width_cm is not none %}см{% endif %}
+                </div>
+            </div>
+
+            <div>
+                <div class="detail-field-label">Высота</div>
+                <div class="detail-field-value">
+                    {{ location.height_cm if location.height_cm is not none else "—" }}
+                    {% if location.height_cm is not none %}см{% endif %}
+                </div>
+            </div>
+
+            <div>
+                <div class="detail-field-label">Длина</div>
+                <div class="detail-field-value">
+                    {{ location.length_cm if location.length_cm is not none else "—" }}
+                    {% if location.length_cm is not none %}см{% endif %}
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Правила хранения -->
+    <div class="detail-card">
+
+        <div class="detail-card-title">
+            Правила хранения
+        </div>
+
+        <div class="detail-grid">
+
+            <div>
+                <div class="detail-field-label">Смешанное хранение</div>
+                <div class="detail-field-value">
+                    {% if location.allow_mixed %}
+                        <span class="detail-badge badge-mixed">Разрешено</span>
+                    {% else %}
+                        <span class="detail-badge badge-single">Запрещено</span>
+                    {% endif %}
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Остатки -->
+    {% if can_view_stock %}
+
+    <div class="detail-card">
+
+        <div class="detail-card-title">
+            Содержимое ячейки
+        </div>
+
+        {% if stock_rows %}
+
+        <div class="table-responsive">
+
+            <table class="table table-hover detail-table">
+
+                <thead>
+                    <tr>
+                        <th>Артикул</th>
+                        <th>Наименование</th>
+                        <th>Штрихкод</th>
+                        <th class="text-end">Количество</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for stock, item in stock_rows %}
+                    <tr>
+                        <td>{{ item.sku }}</td>
+                        <td>{{ item.name }}</td>
+                        <td>{{ item.barcode or "—" }}</td>
+                        <td class="text-end fw-semibold">
+                            {{ stock.qty }}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+
+            </table>
+
+        </div>
+
+        {% else %}
+
+        <div class="detail-empty">
+            В этой ячейке нет товаров.
+        </div>
+
+        {% endif %}
+
+    </div>
+
+    {% endif %}
+
+    <!-- История операций -->
+    {% if can_view_history %}
+
+    <div class="detail-card">
+
+        <div class="detail-card-title">
+            История операций с ячейкой
+        </div>
+
+        {% if movement_rows %}
+
+        <div class="table-responsive">
+
+            <table class="table table-hover detail-table">
+
+                <thead>
+                    <tr>
+                        <th>Дата</th>
+                        <th>Операция</th>
+                        <th>Артикул</th>
+                        <th>Товар</th>
+                        <th class="text-end">Количество</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for movement, item in movement_rows %}
+                    <tr>
+                        <td>
+                            {{ movement.created_at.strftime("%d.%m.%Y %H:%M") if movement.created_at else "—" }}
+                        </td>
+                        <td>{{ movement.kind }}</td>
+                        <td>{{ item.sku }}</td>
+                        <td>{{ item.name }}</td>
+                        <td class="text-end">
+                            {{ movement.qty }}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+
+            </table>
+
+        </div>
+
+        {% else %}
+
+        <div class="detail-empty">
+            Операций с этой ячейкой пока нет.
+        </div>
+
+        {% endif %}
+
+    </div>
+
+    {% endif %}
+
+</div>
+
+{% endblock %}

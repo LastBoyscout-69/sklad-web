@@ -1,5 +1,282 @@
-{% extends "base.html" %}{% block content %}
-<h2 class="mb-3">Остатки</h2><form class="row g-2 mb-3"><div class="col-12 col-md-5"><input class="form-control" name="q" value="{{ q }}" placeholder="Поиск по SKU, названию или ячейке"></div><div class="col-auto"><button class="btn btn-primary">Найти</button><a class="btn btn-outline-secondary" href="/stock">Сбросить</a></div></form>
-<div class="card p-3"><div class="table-responsive"><table class="table table-hover"><thead><tr><th>Ячейка</th><th>SKU</th><th>Наименование</th><th>Количество</th></tr></thead><tbody>
-{% for s in rows %}<tr><td>{{ s.location.code }}</td><td>{{ s.item.sku }}</td><td>{{ s.item.name }}</td><td>{{ s.qty }}</td></tr>{% else %}<tr><td colspan="4" class="text-secondary">Ничего не найдено</td></tr>{% endfor %}
-</tbody></table></div></div>{% endblock %}
+{% extends "base.html" %}
+
+{% block content %}
+
+<style>
+    .filter-panel {
+        position: sticky;
+        top: 70px;
+        z-index: 90;
+        background: #fff;
+        border: 1px solid #dce3eb;
+        border-radius: 8px;
+        padding: 18px;
+        margin-bottom: 20px;
+        box-shadow: 0 4px 10px rgba(30, 50, 70, 0.06);
+    }
+
+    .filter-title {
+        font-size: 14px;
+        font-weight: 700;
+        margin-bottom: 16px;
+        color: #34465c;
+    }
+
+    .filter-panel .form-control,
+    .filter-panel .form-select {
+        min-height: 36px;
+        border-color: #dce3eb;
+        font-size: 13px;
+    }
+
+    .filter-panel .form-control:focus,
+    .filter-panel .form-select:focus {
+        border-color: #6b9bc5;
+        box-shadow: 0 0 0 3px rgba(60, 120, 173, 0.12);
+    }
+
+    .filter-panel .form-label {
+        margin-bottom: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #64748b;
+    }
+
+    .filter-count {
+        color: #718096;
+        font-size: 12px;
+        white-space: nowrap;
+    }
+
+    .balance-card {
+        background: #fff;
+        border: 1px solid #dce3eb;
+        border-radius: 8px;
+        overflow: hidden;
+    }
+
+    .balance-card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 17px 18px;
+        border-bottom: 1px solid #e8edf2;
+    }
+
+    .balance-card-header h5 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: #34465c;
+    }
+
+    .balance-table {
+        margin-bottom: 0;
+    }
+
+    .balance-table thead th {
+        padding: 13px 16px;
+        background: #f5f7fa;
+        color: #64748b;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .3px;
+        white-space: nowrap;
+        border-bottom: 1px solid #dce3eb;
+    }
+
+    .balance-table tbody td {
+        padding: 12px 16px;
+        font-size: 13px;
+        color: #34465c;
+        vertical-align: middle;
+        border-color: #edf0f4;
+    }
+
+    .balance-table tbody tr:hover {
+        background: #f5f9fd;
+    }
+
+    .balance-location {
+        font-weight: 700;
+        color: #315f88;
+        white-space: nowrap;
+    }
+
+    .balance-sku {
+        font-weight: 600;
+        color: #34465c;
+        white-space: nowrap;
+    }
+
+    .balance-qty {
+        font-weight: 700;
+        color: #26364a;
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .balance-empty {
+        padding: 45px 15px !important;
+        text-align: center;
+        color: #8492a3 !important;
+    }
+
+    @media (max-width: 700px) {
+        .filter-panel {
+            top: 60px;
+        }
+    }
+</style>
+
+<!-- ФИЛЬТРЫ -->
+
+<div class="filter-panel">
+
+    <div class="filter-title">
+        <span class="me-2">☷</span>
+        Фильтры балансов
+    </div>
+
+    <form method="get" action="/stock">
+
+        <div class="d-flex flex-wrap align-items-end gap-2">
+
+            <div style="width: 190px;">
+                <label class="form-label">Адрес ячейки</label>
+                <input type="text" name="location" class="form-control" value="{{ location }}"
+                    placeholder="Адрес ячейки">
+            </div>
+
+            <div style="width: 210px;">
+                <label class="form-label">Товар</label>
+                <input type="text" name="name" class="form-control" value="{{ name }}" placeholder="Наименование">
+            </div>
+
+            <div style="width: 180px;">
+                <label class="form-label">Штрихкод</label>
+                <input type="text" name="barcode" class="form-control" value="{{ barcode }}" placeholder="Штрихкод">
+            </div>
+
+            <div style="width: 160px;">
+                <label class="form-label">SKU / Артикул</label>
+                <input type="text" name="sku" class="form-control" value="{{ sku }}" placeholder="Артикул">
+            </div>
+
+            <div style="width: 200px;">
+                <label class="form-label">Категория</label>
+                <select name="category_id" class="form-select">
+                    <option value="0">Все категории</option>
+                    {% for category in categories %}
+                    <option value="{{ category.id }}" {% if category_id==category.id %}selected{% endif %}>
+                        {{ category.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">
+                    Найти
+                </button>
+
+                <a href="/stock" class="btn btn-outline-secondary">
+                    Сбросить
+                </a>
+            </div>
+
+        </div>
+
+    </form>
+
+</div>
+
+<!-- ТАБЛИЦА БАЛАНСОВ -->
+
+<div class="balance-card">
+
+    <div class="balance-card-header">
+
+        <h5>Складские балансы</h5>
+
+        <span class="filter-count">
+            Найдено записей: {{ rows|length }}
+        </span>
+
+    </div>
+
+    <div class="table-responsive">
+
+        <table class="table table-hover balance-table">
+
+            <thead>
+                <tr>
+                    <th>Ячейка</th>
+                    <th>SKU</th>
+                    <th>Штрихкод</th>
+                    <th>Наименование товара</th>
+                    <th>Категория</th>
+                    <th class="text-end">Количество</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                {% for s, category_name in rows %}
+
+                <tr>
+                    <td>
+                        <span class="balance-location">
+                            {{ s.location.code }}
+                        </span>
+                    </td>
+
+                    <td>
+                        <span class="balance-sku">
+                            {{ s.item.sku }}
+                        </span>
+                    </td>
+
+                    <td>
+                        {{ s.item.barcode or "—" }}
+                    </td>
+
+                    <td>
+                        {{ s.item.name }}
+                    </td>
+
+                    <td>
+                        {{ category_name or "—" }}
+                    </td>
+
+                    <td class="balance-qty">
+                        {{ s.qty }}
+                    </td>
+                </tr>
+
+                {% else %}
+
+                <tr>
+                    <td colspan="6" class="balance-empty">
+                        <div class="mb-2">Нет данных для отображения</div>
+                        <span class="small">
+                            Попробуйте изменить параметры фильтрации.
+                        </span>
+                    </td>
+                </tr>
+
+                {% endfor %}
+
+            </tbody>
+
+        </table>
+
+    </div>
+
+</div>
+
+{% endblock %}

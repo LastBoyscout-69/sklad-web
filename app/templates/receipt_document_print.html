@@ -1,0 +1,180 @@
+```html
+<!doctype html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8">
+    <title>Приходный документ {{ document.number }}</title>
+
+    <style>
+        @page {
+            size: A4;
+            margin: 18mm 15mm;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            color: #111;
+            font-size: 12px;
+        }
+
+        h1 {
+            font-size: 20px;
+            text-align: center;
+            margin: 0 0 22px;
+        }
+
+        .meta {
+            margin-bottom: 18px;
+            line-height: 1.7;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12px;
+        }
+
+        th,
+        td {
+            border: 1px solid #333;
+            padding: 7px 6px;
+            text-align: left;
+        }
+
+        th {
+            text-align: center;
+        }
+
+        .number,
+        .qty {
+            text-align: center;
+        }
+
+        .total {
+            text-align: right;
+            font-weight: bold;
+            margin-top: 12px;
+        }
+
+        .signatures {
+            display: flex;
+            justify-content: space-between;
+            gap: 30px;
+            margin-top: 65px;
+        }
+
+        .signature {
+            width: 46%;
+            border-top: 1px solid #333;
+            padding-top: 7px;
+            text-align: center;
+        }
+
+        .toolbar {
+            margin-bottom: 18px;
+        }
+
+        .toolbar button {
+            padding: 8px 16px;
+            margin-right: 8px;
+            cursor: pointer;
+        }
+
+        @media print {
+            .toolbar {
+                display: none;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <button type="button" onclick="window.print()">
+            Печать
+        </button>
+
+        <button type="button"
+            onclick="window.location.replace('/receipts/{{ document.id }}')">
+            Закрыть
+        </button>
+    </div>
+
+    <h1>ПРИХОДНЫЙ ДОКУМЕНТ № {{ document.number }}</h1>
+
+    <div class="meta">
+        <div>
+            <strong>Дата:</strong>
+            {{ document.created_at.strftime('%d.%m.%Y %H:%M') }}
+        </div>
+
+        <div>
+            <strong>Поставщик:</strong>
+            {{ document.supplier or '—' }}
+        </div>
+
+        <div>
+            <strong>Статус:</strong>
+            Проведён
+        </div>
+
+        <div>
+            <strong>Провёл:</strong>
+            {{ document.posted_by_user.username if document.posted_by_user else '—' }}
+        </div>
+
+        {% if document.comment %}
+        <div>
+            <strong>Комментарий:</strong>
+            {{ document.comment }}
+        </div>
+        {% endif %}
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th style="width:35px">№</th>
+                <th>Артикул (SKU)</th>
+                <th>Штрихкод</th>
+                <th>Наименование</th>
+                <th>Ячейка</th>
+                <th style="width:80px">Количество</th>
+            </tr>
+        </thead>
+
+        <tbody>
+            {% for line in document.lines %}
+            <tr>
+                <td class="number">{{ loop.index }}</td>
+                <td>{{ line.sku }}</td>
+                <td>{{ line.barcode or '—' }}</td>
+                <td>{{ line.name }}</td>
+                <td class="number">{{ line.location_code }}</td>
+                <td class="qty">{{ line.qty }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <div class="total">
+        Всего позиций: {{ document.lines|length }};
+        общее количество: {{ document.lines|sum(attribute='qty') }}
+    </div>
+
+    <div class="signatures">
+        <div class="signature">
+            Товар принял / подпись
+        </div>
+
+        <div class="signature">
+            Представитель поставщика / подпись
+        </div>
+    </div>
+
+</body>
+
+</html>
+```

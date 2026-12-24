@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2 class="mb-0">Задания на размещение</h2>
+</div>
+
+{% if request.query_params.get('ok') %}
+<div class="alert alert-success">
+    Размещение успешно выполнено.
+</div>
+{% endif %}
+
+{% if pending_stock %}
+
+<div class="card">
+    <div class="card-body p-0">
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+
+                <thead class="table-light">
+                    <tr>
+                        <th>Артикул</th>
+                        <th>Наименование</th>
+                        <th>Штрихкод</th>
+                        <th>Исходная ячейка</th>
+                        <th>Тип</th>
+                        <th class="text-end">Количество</th>
+                        <th>Рекомендуемая ячейка</th>
+                        <th>Статус</th>
+                        <th>Действие</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for stock, item, location, recommended_location in pending_stock %}
+
+                    <tr>
+                        <td>{{ item.sku }}</td>
+
+                        <td>{{ item.name }}</td>
+
+                        <td>{{ item.barcode or "—" }}</td>
+
+                        <td>
+                            <strong>{{ location.code }}</strong>
+                        </td>
+
+                        <td>
+                            {% if location.location_type == "receiving" %}
+                                Приёмка
+                            {% else %}
+                                Буфер
+                            {% endif %}
+                        </td>
+
+                        <td class="text-end">
+                            {{ stock.qty }}
+                        </td>
+
+                        <td>
+                            {% if recommended_location %}
+                                <span class="badge bg-success">
+                                    {{ recommended_location.code }}
+                                </span>
+                            {% else %}
+                                <span class="badge bg-warning text-dark">
+                                    Нет свободных ячеек
+                                </span>
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            {% if stock.status == "pending" %}
+                                <span class="badge bg-secondary">
+                                    Ожидает размещения
+                                </span>
+                            {% elif stock.status == "in_progress" %}
+                                <span class="badge bg-primary">
+                                    Выполняется
+                                </span>
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            {% if recommended_location %}
+
+                            <form method="post"
+                                  action="/putaway"
+                                  class="d-flex align-items-center gap-2">
+
+                                <input type="hidden"
+                                       name="stock_id"
+                                       value="{{ stock.id }}">
+
+                                {% if can_change_putaway_location %}
+
+                                <select name="destination_code"
+                                        class="form-select form-select-sm"
+                                        style="min-width: 130px;">
+
+                                    <option value="">
+                                        Автовыбор
+                                    </option>
+
+                                    {% for storage in storage_locations %}
+                                    <option value="{{ storage.code }}"
+                                        {% if storage.id == recommended_location.id %}
+                                            selected
+                                        {% endif %}>
+                                        {{ storage.code }}
+                                    </option>
+                                    {% endfor %}
+
+                                </select>
+
+                                {% endif %}
+
+                                <button type="submit"
+                                        class="btn btn-success btn-sm"
+                                        onclick="return confirm('Разместить товар {{ item.sku }} в ячейку {{ recommended_location.code }}?')">
+                                    Разместить
+                                </button>
+
+                            </form>
+
+                            {% else %}
+
+                            <span class="text-muted">
+                                Недоступно
+                            </span>
+
+                            {% endif %}
+                        </td>
+                    </tr>
+
+                    {% endfor %}
+                </tbody>
+
+            </table>
+        </div>
+
+    </div>
+</div>
+
+{% else %}
+
+<div class="alert alert-info">
+    Нет товаров, ожидающих размещения.
+</div>
+
+{% endif %}
+
+<div class="mt-4">
+    <a href="/" class="btn btn-outline-secondary">
+        На главную
+    </a>
+</div>
+
+{% endblock %}

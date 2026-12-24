@@ -1,0 +1,308 @@
+
+{% extends "base.html" %}
+{% block content %}
+
+<div class="d-flex justify-content-between align-items-start mb-4 flex-wrap gap-2">
+    <div>
+        <h2 class="mb-1">Приходный документ {{ document.number }}</h2>
+        <div class="text-muted">
+            Создан: {{ document.created_at.strftime('%d.%m.%Y %H:%M') }}
+        </div>
+    </div>
+    <a class="btn btn-outline-secondary" href="/receipts">К журналу документов</a>
+</div>
+
+{% if request.query_params.get('saved') %}
+<div class="alert alert-success">Черновик сохранён.</div>
+{% endif %}
+
+{% if document.status == 'posted' %}
+<div class="alert alert-success">
+    Документ проведён
+    {{ document.posted_at.strftime('%d.%m.%Y %H:%M') if document.posted_at else '' }}.
+    Повторное проведение и редактирование запрещены.
+</div>
+{% endif %}
+
+<form method="post" action="/receipts/{{ document.id }}/save" id="receiptForm">
+
+    <div class="card p-3 mb-3">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label">Поставщик</label>
+                <input class="form-control" name="supplier" value="{{ document.supplier or '' }}" {% if document.status
+                    !='draft' %}disabled{% endif %}>
+            </div>
+
+            <div class="col-md-6">
+                <label class="form-label">Комментарий</label>
+                <input class="form-control" name="comment" value="{{ document.comment or '' }}" {% if document.status
+                    !='draft' %}disabled{% endif %}>
+            </div>
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+        <h4 class="mb-0">Позиции прихода</h4>
+
+        {% if document.status == 'draft' %}
+        <button type="button" class="btn btn-outline-primary btn-sm" id="addLineButton">
+            Добавить позицию
+        </button>
+        {% endif %}
+    </div>
+
+    <div class="card mb-3">
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" id="receiptLinesTable">
+                <thead>
+                    <tr>
+                        <th style="min-width:150px">SKU</th>
+                        <th style="min-width:150px">Штрихкод</th>
+                        <th style="min-width:220px">Наименование</th>
+                        <th style="min-width:110px">Количество</th>
+                        <th style="min-width:150px">Ячейка прихода</th>
+                        {% if document.status == 'draft' %}
+                        <th></th>
+                        {% endif %}
+                    </tr>
+                </thead>
+
+                <tbody id="receiptLines">
+                    {% for line in document.lines %}
+                    <tr class="receipt-line">
+                        <td>
+                            <input class="form-control form-control-sm line-sku" name="line_sku" value="{{ line.sku }}"
+                                {% if document.status !='draft' %}disabled{% endif %}>
+                        </td>
+
+                        <td>
+                            <input class="form-control form-control-sm line-barcode" name="line_barcode"
+                                value="{{ line.barcode or '' }}" {% if document.status !='draft' %}disabled{% endif %}>
+                        </td>
+
+                        <td>
+                            <input class="form-control form-control-sm line-name" name="line_name"
+                                value="{{ line.name }}" {% if document.status !='draft' %}disabled{% endif %}>
+                        </td>
+
+                        <td>
+                            <input class="form-control form-control-sm" name="line_qty" type="number" min="0.0001"
+                                step="any" value="{{ line.qty }}" {% if document.status !='draft' %}disabled{% endif %}>
+                        </td>
+
+                        <td>
+                            <select class="form-select form-select-sm" name="line_location" {% if document.status
+                                !='draft' %}disabled{% endif %}>
+                                <option value="">Выберите ячейку</option>
+
+                                {% for location in locations %}
+                                <option value="{{ location.code }}" {% if location.code==line.location_code %}selected{%
+                                    endif %}>
+                                    {{ location.code }}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </td>
+
+                        {% if document.status == 'draft' %}
+                        <td>
+                            <button type="button" class="btn btn-sm btn-outline-danger remove-line">×</button>
+                        </td>
+                        {% endif %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if document.status == 'draft' %}
+    <div class="d-flex gap-2 flex-wrap">
+        <button class="btn btn-primary" type="submit">
+            Сохранить черновик
+        </button>
+
+        <a class="btn btn-outline-secondary" href="/receipts">
+            Закрыть
+        </a>
+    </div>
+    {% else %}
+    <div class="d-flex gap-2 flex-wrap">
+        <button
+            type="button"
+            class="btn btn-primary"
+            onclick="window.location.replace('/receipts/{{ document.id }}/print')">
+            Печать документа
+        </button>
+
+        <a class="btn btn-outline-secondary" href="/receipts">
+            К журналу
+        </a>
+    </div>
+    {% endif %}
+
+</form>
+
+{% if document.status == 'draft' %}
+
+<div class="mt-3 d-flex gap-2 flex-wrap">
+    <form method="post"
+        action="/receipts/{{ document.id }}/delete"
+        onsubmit="return confirm('Удалить черновик {{ document.number }} вместе со всеми его позициями? Восстановить документ будет невозможно.');">
+
+        <button type="submit" class="btn btn-outline-danger">
+            Удалить черновик
+        </button>
+    </form>
+</div>
+
+<form method="post" action="/receipts/{{ document.id }}/post" class="mt-3"
+    onsubmit="return confirm('Провести документ? После проведения редактирование будет запрещено.');">
+    <button class="btn btn-success" type="submit">
+        Провести приход
+    </button>
+
+    <div class="form-text">
+        Перед проведением сначала сохраните черновик.
+        В остатки будут записаны все сохранённые позиции одним действием.
+    </div>
+</form>
+
+<template id="receiptLineTemplate">
+    <tr class="receipt-line">
+        <td>
+            <input class="form-control form-control-sm line-sku" name="line_sku" autocomplete="off">
+        </td>
+
+        <td>
+            <input class="form-control form-control-sm line-barcode" name="line_barcode" autocomplete="off">
+        </td>
+
+        <td>
+            <input class="form-control form-control-sm line-name" name="line_name">
+        </td>
+
+        <td>
+            <input class="form-control form-control-sm" name="line_qty" type="number" min="0.0001" step="any">
+        </td>
+
+        <td>
+            <select class="form-select form-select-sm" name="line_location">
+                <option value="">Выберите ячейку</option>
+
+                {% for location in locations %}
+                <option value="{{ location.code }}">
+                    {{ location.code }}
+                </option>
+                {% endfor %}
+            </select>
+        </td>
+
+        <td>
+            <button type="button" class="btn btn-sm btn-outline-danger remove-line">×</button>
+        </td>
+    </tr>
+</template>
+
+<script>
+    (function () {
+        const tbody = document.getElementById('receiptLines');
+        const template = document.getElementById('receiptLineTemplate');
+        const addButton = document.getElementById('addLineButton');
+
+        function bindRow(row) {
+            const sku = row.querySelector('.line-sku');
+            const barcode = row.querySelector('.line-barcode');
+            const name = row.querySelector('.line-name');
+
+            let timer = null;
+
+            async function lookup(value, source) {
+                value = (value || '').trim();
+
+                if (!value) return;
+
+                try {
+                    const response = await fetch(
+                        '/receipts/item-lookup?code=' + encodeURIComponent(value)
+                    );
+
+                    const data = await response.json();
+
+                    if (data.found) {
+                        sku.value = data.sku || '';
+                        barcode.value = data.barcode || (
+                            source === 'barcode' ? value : ''
+                        );
+                        name.value = data.name || '';
+
+                        name.classList.remove('is-invalid');
+                        name.classList.add('is-valid');
+
+                    } else if (source === 'barcode') {
+                        name.classList.remove('is-valid');
+                        name.classList.add('is-invalid');
+                    }
+
+                } catch (error) {
+                    console.error('Ошибка поиска товара', error);
+                }
+            }
+
+            [sku, barcode].forEach((input) => {
+                input.addEventListener('input', () => {
+                    clearTimeout(timer);
+
+                    timer = setTimeout(() => {
+                        lookup(
+                            input.value,
+                            input === barcode ? 'barcode' : 'sku'
+                        );
+                    }, 350);
+                });
+
+                input.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        clearTimeout(timer);
+
+                        lookup(
+                            input.value,
+                            input === barcode ? 'barcode' : 'sku'
+                        );
+                    }
+                });
+            });
+
+            const remove = row.querySelector('.remove-line');
+
+            if (remove) {
+                remove.addEventListener('click', () => row.remove());
+            }
+        }
+
+        function addRow() {
+            const row = template.content.firstElementChild.cloneNode(true);
+
+            tbody.appendChild(row);
+            bindRow(row);
+
+            row.querySelector('.line-barcode').focus();
+        }
+
+        if (addButton) {
+            addButton.addEventListener('click', addRow);
+        }
+
+        tbody.querySelectorAll('.receipt-line').forEach(bindRow);
+
+        if (tbody.children.length === 0) {
+            addRow();
+        }
+    })();
+</script>
+
+{% endif %}
+
+{% endblock %}

@@ -1,182 +1,668 @@
+
 {% extends "base.html" %}
 {% block content %}
 
-<h2 class="mb-4">Управление пользователями</h2>
+<style>
+    .users-page {
+        width: 100%;
+        max-width: none;
+        margin: 0;
+        box-sizing: border-box;
+    }
+
+    .users-header {
+        margin-bottom: 20px;
+    }
+
+    .users-header h2 {
+        font-size: 21px;
+        font-weight: 700;
+        margin: 0;
+        color: #263445;
+    }
+
+    .users-subtitle {
+        font-size: 13px;
+        color: #7b8794;
+        margin-top: 4px;
+    }
+
+    .users-panel {
+        width: 100%;
+        background: #fff;
+        border: 1px solid #dfe5eb;
+        border-radius: 9px;
+        margin-bottom: 18px;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.035);
+    }
+
+    .users-panel-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 13px 17px;
+        border-bottom: 1px solid #e8edf2;
+        background: #f7f9fb;
+        border-radius: 9px 9px 0 0;
+    }
+
+    .users-panel-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #34475b;
+        margin: 0;
+    }
+
+    .users-panel-body {
+        padding: 17px;
+    }
+
+    .users-create-form {
+        display: grid;
+        grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto;
+        gap: 12px;
+        align-items: end;
+    }
+
+    .users-field label {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+        color: #657487;
+        margin-bottom: 5px;
+    }
+
+    .users-field input {
+        width: 100%;
+        height: 36px;
+        border: 1px solid #ccd5df;
+        border-radius: 5px;
+        padding: 6px 10px;
+        font-size: 13px;
+        outline: none;
+        box-sizing: border-box;
+    }
+
+    .users-field input:focus,
+    .users-search:focus {
+        border-color: #3982bd;
+        box-shadow: 0 0 0 2px rgba(57, 130, 189, 0.12);
+    }
+
+    .users-btn {
+        height: 36px;
+        border: none;
+        border-radius: 5px;
+        padding: 0 16px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .users-btn-primary {
+        background: #286da5;
+        color: #fff;
+    }
+
+    .users-btn-primary:hover {
+        background: #205b8d;
+    }
+
+    .users-btn-success {
+        background: #23845b;
+        color: #fff;
+    }
+
+    .users-btn-success:hover {
+        background: #196c49;
+    }
+
+    .users-search {
+        width: 260px;
+        max-width: 100%;
+        height: 34px;
+        border: 1px solid #ccd5df;
+        border-radius: 5px;
+        padding: 6px 10px;
+        font-size: 13px;
+        outline: none;
+        box-sizing: border-box;
+    }
+
+    .users-table-wrap {
+        overflow-x: auto;
+    }
+
+    .users-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+    }
+
+    .users-table th {
+        background: #f1f4f7;
+        color: #647386;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        padding: 11px 14px;
+        text-align: left;
+        white-space: nowrap;
+        border-bottom: 1px solid #dfe5eb;
+    }
+
+    .users-table td {
+        padding: 12px 14px;
+        border-bottom: 1px solid #edf0f3;
+        color: #34475b;
+        vertical-align: middle;
+    }
+
+    .users-table tbody tr:hover {
+        background: #f6f9fc;
+    }
+
+    .users-name {
+        font-weight: 700;
+        color: #2d4d6b;
+    }
+
+    .users-id {
+        color: #8a96a3;
+        font-size: 12px;
+    }
+
+    .users-status {
+        display: inline-block;
+        padding: 4px 9px;
+        border-radius: 4px;
+        font-size: 11px;
+        font-weight: 700;
+    }
+
+    .users-status-active {
+        color: #18794e;
+        background: #e5f5ec;
+    }
+
+    .users-status-disabled {
+        color: #a33b35;
+        background: #fdebea;
+    }
+
+    .users-select-btn {
+        background: #edf4fa;
+        color: #286da5;
+        border: 1px solid #d5e4f1;
+        border-radius: 5px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .users-select-btn:hover {
+        background: #dcebf7;
+    }
+
+    .users-detail {
+        display: none;
+    }
+
+    .users-detail.active {
+        display: block;
+    }
+
+    .users-detail-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 16px;
+    }
+
+    .users-detail-name {
+        font-size: 17px;
+        font-weight: 700;
+        color: #2d4d6b;
+        margin: 0;
+    }
+
+    .users-detail-meta {
+        font-size: 12px;
+        color: #8492a3;
+        margin-top: 4px;
+    }
+
+    .users-active-toggle {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #46596d;
+    }
+
+    .users-active-toggle input {
+        width: 16px;
+        height: 16px;
+        cursor: pointer;
+    }
+
+    .permissions-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+    }
+
+    .permission-group {
+        border: 1px solid #e1e7ed;
+        border-radius: 7px;
+        overflow: hidden;
+    }
+
+    .permission-group-title {
+        background: #f2f5f8;
+        border-bottom: 1px solid #e1e7ed;
+        padding: 10px 13px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #40566d;
+    }
+
+    .permission-group-body {
+        padding: 10px 13px;
+    }
+
+    .permission-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-height: 29px;
+        font-size: 12px;
+        color: #4c5d6e;
+        cursor: pointer;
+    }
+
+    .permission-item input {
+        width: 15px;
+        height: 15px;
+        margin: 0;
+        cursor: pointer;
+        accent-color: #2879b8;
+        flex-shrink: 0;
+    }
+
+    .users-detail-footer {
+        display: flex;
+        justify-content: flex-end;
+        padding-top: 16px;
+        margin-top: 16px;
+        border-top: 1px solid #e8edf2;
+    }
+
+    .users-empty {
+        text-align: center;
+        padding: 28px;
+        color: #8492a3;
+        font-size: 13px;
+    }
+
+    @media (max-width: 768px) {
+        .users-create-form {
+            grid-template-columns: 1fr;
+        }
+
+        .permissions-grid {
+            grid-template-columns: 1fr;
+        }
+
+        .users-search {
+            width: 100%;
+        }
+    }
+</style>
+
+<!--
+<div class="users-page">
+
+    <div class="users-header">
+        <h2>Пользователи</h2>
+        <div class="users-subtitle">
+            Управление учётными записями и правами доступа
+        </div>
+    </div>
+-->
 
 <!-- Создание пользователя -->
-<div class="card p-3 mb-4">
-    <h5 class="mb-3">Создать пользователя</h5>
 
-    <form method="post" action="/users/create">
-        <div class="row g-3">
-            <div class="col-md-4">
-                <label class="form-label">Логин</label>
-                <input type="text" name="username" class="form-control" maxlength="80" required>
+<div class="users-panel">
+
+    <div class="users-panel-header">
+        <h5 class="users-panel-title">Создание пользователя</h5>
+    </div>
+
+    <div class="users-panel-body">
+
+        <form method="post" action="/users/create" class="users-create-form">
+
+            <div class="users-field">
+                <label>Логин</label>
+                <input type="text" name="username" maxlength="80"
+                       placeholder="Введите логин" required>
             </div>
 
-            <div class="col-md-4">
-                <label class="form-label">Пароль</label>
-                <input type="password" name="password" class="form-control" minlength="4" required>
+            <div class="users-field">
+                <label>Пароль</label>
+                <input type="password" name="password" minlength="4"
+                       placeholder="Минимум 4 символа" required>
             </div>
 
-            <div class="col-md-4 d-flex align-items-end">
-                <button type="submit" class="btn btn-primary">
-                    Создать пользователя
-                </button>
-            </div>
-        </div>
-    </form>
+            <button type="submit" class="users-btn users-btn-primary">
+                ＋ Создать пользователя
+            </button>
+
+        </form>
+
+    </div>
 </div>
 
-<!-- Список пользователей и настройка разрешений -->
-<h5 class="mb-3">Пользователи и их разрешения</h5>
+<!-- Список пользователей -->
+
+<div class="users-panel">
+
+    <div class="users-panel-header">
+        <h5 class="users-panel-title">Список пользователей</h5>
+
+        <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+            <input
+                type="text"
+                id="userSearch"
+                class="users-search"
+                placeholder="Поиск по логину..."
+                autocomplete="off"
+            >
+
+            <span class="users-subtitle" id="usersCount">
+                Всего: {{ users|length }}
+            </span>
+        </div>
+    </div>
+
+    <div class="users-table-wrap">
+
+        <table class="users-table">
+
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Пользователь</th>
+                    <th>Роль</th>
+                    <th>Статус</th>
+                    <th>Действие</th>
+                </tr>
+            </thead>
+
+            <tbody id="usersTableBody">
+
+                {% for item in users %}
+
+                <tr class="user-row" data-username="{{ item.username|lower }}">
+
+                    <td class="users-id">{{ item.id }}</td>
+
+                    <td>
+                        <span class="users-name">{{ item.username }}</span>
+                    </td>
+
+                    <td>{{ item.role }}</td>
+
+                    <td>
+                        {% if item.is_active %}
+                            <span class="users-status users-status-active">
+                                АКТИВЕН
+                            </span>
+                        {% else %}
+                            <span class="users-status users-status-disabled">
+                                ОТКЛЮЧЁН
+                            </span>
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        <button
+                            type="button"
+                            class="users-select-btn"
+                            onclick="showUser({{ item.id }})"
+                        >
+                            Настроить права
+                        </button>
+                    </td>
+
+                </tr>
+
+                {% else %}
+
+                <tr>
+                    <td colspan="5" class="users-empty">
+                        Пользователи не найдены
+                    </td>
+                </tr>
+
+                {% endfor %}
+
+                <tr id="usersNoResults" style="display:none;">
+                    <td colspan="5" class="users-empty">
+                        По вашему запросу ничего не найдено
+                    </td>
+                </tr>
+
+            </tbody>
+
+        </table>
+
+    </div>
+</div>
+
+<!-- Настройки пользователей -->
 
 {% for item in users %}
-<div class="card p-3 mb-4">
+
+<div class="users-panel users-detail" id="user-detail-{{ item.id }}">
 
     <form method="post" action="/users/{{ item.id }}/update">
 
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <div>
-                <h5 class="mb-1">{{ item.username }}</h5>
-                <small class="text-muted">
-                    ID: {{ item.id }} | Роль: {{ item.role }}
-                </small>
-            </div>
+        <div class="users-panel-header">
+            <h5 class="users-panel-title">Настройка прав доступа</h5>
+        </div>
 
-            <div>
-                <label class="form-check-label">
-                    <input type="checkbox" class="form-check-input" name="is_active" {% if item.is_active %}checked{%
-                        endif %}>
-                    Активен
+        <div class="users-panel-body">
+
+            <div class="users-detail-header">
+
+                <div>
+                    <h5 class="users-detail-name">{{ item.username }}</h5>
+                    <div class="users-detail-meta">
+                        ID: {{ item.id }} · Роль: {{ item.role }}
+                    </div>
+                </div>
+
+                <label class="users-active-toggle">
+                    <input type="checkbox" name="is_active"
+                           {% if item.is_active %}checked{% endif %}>
+                    Учётная запись активна
                 </label>
+
             </div>
+
+            <div class="permissions-grid">
+
+                <div class="permission-group">
+                    <div class="permission-group-title">Номенклатура</div>
+                    <div class="permission-group-body">
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_view_items" {% if item.can_view_items %}checked{% endif %}>
+                            Просмотр номенклатуры
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_add_items" {% if item.can_add_items %}checked{% endif %}>
+                            Добавление номенклатуры
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_edit_items" {% if item.can_edit_items %}checked{% endif %}>
+                            Редактирование номенклатуры
+                        </label>
+
+                    </div>
+                </div>
+
+                <div class="permission-group">
+                    <div class="permission-group-title">Ячейки и создание ячеек</div>
+                    <div class="permission-group-body">
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_view_structure" {% if item.can_view_structure %}checked{% endif %}>
+                            Просмотр ячеек
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_create_locations" {% if item.can_create_locations %}checked{% endif %}>
+                            Создание ячеек
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_view_addresses" {% if item.can_view_addresses %}checked{% endif %}>
+                            Просмотр создания ячеек
+                        </label>
+
+                    </div>
+                </div>
+
+                <div class="permission-group">
+                    <div class="permission-group-title">Складские операции</div>
+                    <div class="permission-group-body">
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_view_stock" {% if item.can_view_stock %}checked{% endif %}>
+                            Просмотр балансов
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_receive" {% if item.can_receive %}checked{% endif %}>
+                            Приход товаров
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_ship" {% if item.can_ship %}checked{% endif %}>
+                            Расход товаров
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_transfer" {% if item.can_transfer %}checked{% endif %}>
+                            Перемещение между ячейками
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_view_history" {% if item.can_view_history %}checked{% endif %}>
+                            Просмотр истории
+                        </label>
+
+                    </div>
+                </div>
+
+                <div class="permission-group">
+                    <div class="permission-group-title">Импорт и пользователи</div>
+                    <div class="permission-group-body">
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_import_items" {% if item.can_import_items %}checked{% endif %}>
+                            Импорт номенклатуры
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_import_locations" {% if item.can_import_locations %}checked{% endif %}>
+                            Импорт ячеек
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_import_stock" {% if item.can_import_stock %}checked{% endif %}>
+                            Импорт балансов
+                        </label>
+
+                        <label class="permission-item">
+                            <input type="checkbox" name="can_manage_users" {% if item.can_manage_users %}checked{% endif %}>
+                            Управление пользователями
+                        </label>
+
+                    </div>
+                </div>
+
+            </div>
+
+            <div class="users-detail-footer">
+                <button type="submit" class="users-btn users-btn-success">
+                    Сохранить разрешения
+                </button>
+            </div>
+
         </div>
-
-        <hr>
-
-        <div class="row g-3">
-
-            <!-- Номенклатура -->
-            <div class="col-md-6">
-                <h6>Номенклатура</h6>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_view_items" {% if item.can_view_items
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Просмотр номенклатуры</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_add_items" {% if item.can_add_items
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Добавление номенклатуры</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_edit_items" {% if item.can_edit_items
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Редактирование номенклатуры</label>
-                </div>
-            </div>
-
-            <!-- Структура склада и адреса -->
-            <div class="col-md-6">
-                <h6>Структура склада и адреса</h6>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_view_structure" {% if
-                        item.can_view_structure %}checked{% endif %}>
-                    <label class="form-check-label">Просмотр структуры склада</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_create_locations" {% if
-                        item.can_create_locations %}checked{% endif %}>
-                    <label class="form-check-label">Создание ячеек</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_view_addresses" {% if
-                        item.can_view_addresses %}checked{% endif %}>
-                    <label class="form-check-label">Просмотр адресов</label>
-                </div>
-            </div>
-
-            <!-- Складские операции -->
-            <div class="col-md-6">
-                <h6>Складские операции</h6>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_view_stock" {% if item.can_view_stock
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Просмотр остатков</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_receive" {% if item.can_receive
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Приход товаров</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_ship" {% if item.can_ship %}checked{%
-                        endif %}>
-                    <label class="form-check-label">Расход товаров</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_transfer" {% if item.can_transfer
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Перемещение товаров между ячейками</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_view_history" {% if item.can_view_history
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Просмотр истории</label>
-                </div>
-            </div>
-
-            <!-- Импорт и пользователи -->
-            <div class="col-md-6">
-                <h6>Импорт и пользователи</h6>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_import_items" {% if item.can_import_items
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Импорт номенклатуры</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_import_locations" {% if
-                        item.can_import_locations %}checked{% endif %}>
-                    <label class="form-check-label">Импорт структуры ячеек</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_import_stock" {% if item.can_import_stock
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Импорт остатков</label>
-                </div>
-
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" name="can_manage_users" {% if item.can_manage_users
-                        %}checked{% endif %}>
-                    <label class="form-check-label">Управление пользователями</label>
-                </div>
-            </div>
-
-        </div>
-
-        <hr>
-
-        <button type="submit" class="btn btn-success">
-            Сохранить разрешения
-        </button>
 
     </form>
+
 </div>
+
 {% endfor %}
+
+<script>
+    function showUser(userId) {
+        document.querySelectorAll(".users-detail").forEach(function (panel) {
+            panel.classList.remove("active");
+        });
+
+        const selected = document.getElementById("user-detail-" + userId);
+
+        if (selected) {
+            selected.classList.add("active");
+            selected.scrollIntoView({
+                behavior: "smooth",
+                block: "start"
+            });
+        }
+    }
+
+    const userSearch = document.getElementById("userSearch");
+    const userRows = document.querySelectorAll(".user-row");
+    const usersCount = document.getElementById("usersCount");
+    const usersNoResults = document.getElementById("usersNoResults");
+
+    userSearch.addEventListener("input", function () {
+        const query = this.value.trim().toLowerCase();
+        let visibleCount = 0;
+
+        userRows.forEach(function (row) {
+            const username = row.dataset.username || "";
+            const matches = username.includes(query);
+
+            row.style.display = matches ? "" : "none";
+
+            if (matches) {
+                visibleCount++;
+            }
+        });
+
+        usersNoResults.style.display =
+            visibleCount === 0 && userRows.length > 0 ? "" : "none";
+
+        usersCount.textContent =
+            "Показано: " + visibleCount + " из " + userRows.length;
+    });
+</script>
 
 {% endblock %}

@@ -1,84 +1,257 @@
+
 {% extends "base.html" %}
 
 {% block content %}
 
-<h2 class="mb-3">История движений</h2>
+<style>
+    .history-page {
+        width: 100%;
+        max-width: none;
+    }
 
-<div class="mb-3 d-flex gap-2">
-    <a class="btn btn-outline-primary" href="/history">Все</a>
-    <a class="btn btn-outline-success" href="/history?kind=in">Приходы</a>
-    <a class="btn btn-outline-danger" href="/history?kind=out">Расходы</a>
-</div>
+    .history-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+    }
 
-<div class="card p-3">
-    <div class="table-responsive">
-        <table class="table table-hover">
+    .history-toolbar .btn {
+        padding: 5px 12px;
+        font-size: 13px;
+    }
 
-            <thead>
-                <tr>
-                    <th>Дата и время</th>
-                    <th>Операция</th>
-                    <th>Откуда</th>
-                    <th>Куда</th>
-                    <th>SKU</th>
-                    <th>Наименование</th>
-                    <th>Количество</th>
-                    <th>Пользователь</th>
-                </tr>
-            </thead>
+    .history-filters {
+        background: #fff;
+        border: 1px solid #dee2e6;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+    }
 
-            <tbody>
-                {% for m in rows %}
-                <tr>
-                    <td>{{ m.created_at.strftime('%d.%m.%Y %H:%M:%S') }}</td>
+    .history-filter-grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(110px, 1fr));
+        gap: 8px;
+        align-items: end;
+    }
 
-                    <td>
-                        {% if m.kind in ['in', 'приход'] %}
-                        <span class="badge text-bg-success">Приход</span>
-                        {% elif m.kind == 'out' %}
-                        <span class="badge text-bg-danger">Расход</span>
-                        {% elif m.kind == 'transfer' %}
-                        <span class="badge text-bg-primary">Перемещение</span>
-                        {% else %}
-                        {{ m.kind }}
-                        {% endif %}
-                    </td>
+    .history-filter label {
+        display: block;
+        font-size: 11px;
+        font-weight: 600;
+        color: #64748b;
+        margin-bottom: 3px;
+    }
 
-                    <td>
-                        {% if m.from_location %}
-                        {{ m.from_location.code }}
-                        {% elif m.kind == 'out' %}
-                        {{ m.location.code }}
-                        {% else %}
-                        —
-                        {% endif %}
-                    </td>
+    .history-filter input,
+    .history-filter select {
+        width: 100%;
+        height: 32px;
+        padding: 4px 7px;
+        font-size: 12px;
+        border: 1px solid #ced4da;
+        border-radius: 5px;
+        min-width: 0;
+    }
 
-                    <td>
-                        {% if m.to_location %}
-                        {{ m.to_location.code }}
-                        {% elif m.kind in ['in', 'приход'] %}
-                        {{ m.location.code }}
-                        {% else %}
-                        —
-                        {% endif %}
-                    </td>
+    .history-filter-actions {
+        display: flex;
+        gap: 6px;
+        align-items: end;
+    }
 
-                    <td>{{ m.item.sku }}</td>
-                    <td>{{ m.item.name }}</td>
-                    <td>{{ m.qty }}</td>
-                    <td>{{ m.user.username if m.user else '—' }}</td>
-                </tr>
+    .history-filter-actions .btn {
+        height: 32px;
+        padding: 4px 12px;
+        font-size: 12px;
+        white-space: nowrap;
+    }
 
-                {% else %}
-                <tr>
-                    <td colspan="8">Операций пока нет</td>
-                </tr>
-                {% endfor %}
-            </tbody>
+    .history-table {
+        font-size: 13px;
+        white-space: nowrap;
+        margin-bottom: 0;
+    }
 
-        </table>
+    .history-table th {
+        background: #f1f5f9;
+        color: #475569;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 9px 10px;
+    }
+
+    .history-table td {
+        padding: 8px 10px;
+        vertical-align: middle;
+    }
+
+    .history-table tbody tr:hover {
+        background: #f8fafc;
+    }
+
+    @media (max-width: 1200px) {
+        .history-filter-grid {
+            grid-template-columns: repeat(3, minmax(110px, 1fr));
+        }
+    }
+
+    @media (max-width: 650px) {
+        .history-filter-grid {
+            grid-template-columns: repeat(2, minmax(110px, 1fr));
+        }
+    }
+</style>
+
+<div class="history-page">
+
+    <h2 class="mb-3">История движений</h2>
+
+    <div class="history-toolbar">
+        <a class="btn btn-outline-primary" href="/history">Все</a>
+        <a class="btn btn-outline-success" href="/history?kind=in">Приходы</a>
+        <a class="btn btn-outline-danger" href="/history?kind=out">Расходы</a>
+        <a class="btn btn-outline-primary" href="/history?kind=transfer">Перемещения</a>
     </div>
+
+    <form method="get" action="/history" class="history-filters">
+
+        <div class="history-filter-grid">
+
+            <div class="history-filter">
+                <label>Операция</label>
+                <select name="kind">
+                    <option value="" {% if not kind %}selected{% endif %}>Все операции</option>
+                    <option value="in" {% if kind == 'in' %}selected{% endif %}>Приход</option>
+                    <option value="out" {% if kind == 'out' %}selected{% endif %}>Расход</option>
+                    <option value="transfer" {% if kind == 'transfer' %}selected{% endif %}>Перемещение</option>
+                </select>
+            </div>
+
+            <div class="history-filter">
+                <label>Артикул (SKU)</label>
+                <input type="text" name="sku" value="{{ sku }}" placeholder="Поиск артикула">
+            </div>
+
+            <div class="history-filter">
+                <label>Наименование</label>
+                <input type="text" name="name" value="{{ name }}" placeholder="Поиск товара">
+            </div>
+
+            <div class="history-filter">
+                <label>Штрихкод (ШК)</label>
+                <input type="text" name="barcode" value="{{ barcode }}" placeholder="Поиск ШК">
+            </div>
+
+            <div class="history-filter">
+                <label>Откуда</label>
+                <input type="text" name="from_location" value="{{ from_location }}" placeholder="Ячейка отправления">
+            </div>
+
+            <div class="history-filter">
+                <label>Куда</label>
+                <input type="text" name="to_location" value="{{ to_location }}" placeholder="Ячейка назначения">
+            </div>
+
+            <div class="history-filter-actions">
+                <button type="submit" class="btn btn-primary">Найти</button>
+                <a href="/history" class="btn btn-outline-secondary">Сбросить</a>
+            </div>
+
+        </div>
+
+    </form>
+
+    <div class="card">
+        <div class="table-responsive">
+
+            <table class="table table-hover history-table">
+
+                <thead>
+                    <tr>
+                        <th>Дата и время</th>
+                        <th>№ документа</th>
+                        <th>Операция</th>
+                        <th>Откуда</th>
+                        <th>Куда</th>
+                        <th>SKU</th>
+                        <th>Наименование</th>
+                        <th>ШК</th>
+                        <th>Количество</th>
+                        <th>Пользователь</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for m in rows %}
+                    <tr>
+                        <td>{{ m.created_at.strftime('%d.%m.%Y %H:%M:%S') }}</td>
+
+                        <td class="fw-semibold">
+                            {% if m.dispatch_document %}
+                                {{ m.dispatch_document.number }}
+                            {% elif m.receipt_document %}
+                                {{ m.receipt_document.number }}
+                            {% else %}
+                                —
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            {% if m.kind in ['in', 'приход'] %}
+                            <span class="badge text-bg-success">Приход</span>
+                            {% elif m.kind == 'out' %}
+                            <span class="badge text-bg-danger">Расход</span>
+                            {% elif m.kind == 'transfer' %}
+                            <span class="badge text-bg-primary">Перемещение</span>
+                            {% else %}
+                            {{ m.kind }}
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            {% if m.from_location %}
+                            {{ m.from_location.code }}
+                            {% elif m.kind == 'out' %}
+                            {{ m.location.code }}
+                            {% else %}
+                            —
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            {% if m.to_location %}
+                            {{ m.to_location.code }}
+                            {% elif m.kind in ['in', 'приход'] %}
+                            {{ m.location.code }}
+                            {% else %}
+                            —
+                            {% endif %}
+                        </td>
+
+                        <td>{{ m.item.sku }}</td>
+                        <td>{{ m.item.name }}</td>
+                        <td>{{ m.item.barcode or '—' }}</td>
+                        <td>{{ m.qty }}</td>
+                        <td>{{ m.user.username if m.user else '—' }}</td>
+                    </tr>
+
+                    {% else %}
+                    <tr>
+                        <td colspan="10" class="text-center text-muted py-4">
+                            Операций не найдено
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+
+            </table>
+
+        </div>
+    </div>
+
 </div>
 
 {% endblock %}

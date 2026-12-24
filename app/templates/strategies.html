@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<style>
+    .strategies-page {
+        width: 100%;
+        margin: 0 auto;
+    }
+
+    .page-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 24px;
+        gap: 16px;
+    }
+
+    .page-heading h2 {
+        margin: 0 0 6px;
+        font-size: 24px;
+        font-weight: 700;
+        color: #26364a;
+    }
+
+    .page-subtitle {
+        color: #718096;
+        font-size: 13px;
+    }
+
+    .strategy-card {
+        background: #ffffff;
+        border: 1px solid #dce3eb;
+        border-radius: 8px;
+        padding: 22px;
+        height: 100%;
+        transition: box-shadow 0.15s ease;
+    }
+
+    .strategy-card:hover {
+        box-shadow: 0 4px 14px rgba(30, 50, 70, 0.08);
+    }
+
+    .strategy-icon {
+        width: 46px;
+        height: 46px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #eaf2fa;
+        color: #31577e;
+        border-radius: 8px;
+        font-size: 23px;
+        margin-bottom: 16px;
+    }
+
+    .strategy-card h3 {
+        font-size: 18px;
+        font-weight: 700;
+        margin-bottom: 8px;
+        color: #26364a;
+    }
+
+    .strategy-description {
+        color: #718096;
+        font-size: 13px;
+        line-height: 1.6;
+        min-height: 62px;
+    }
+
+    .strategy-status {
+        display: inline-block;
+        padding: 5px 9px;
+        border-radius: 4px;
+        background: #fff3cd;
+        color: #856404;
+        font-size: 11px;
+        font-weight: 700;
+        margin: 12px 0 18px;
+    }
+
+    .strategy-button {
+        display: inline-block;
+        padding: 9px 15px;
+        background: #31577e;
+        color: #ffffff;
+        text-decoration: none;
+        border-radius: 5px;
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    .strategy-button:hover {
+        background: #263f5c;
+        color: #ffffff;
+    }
+
+    .coming-soon {
+        background: #f8fafc;
+        border: 1px dashed #cbd5e1;
+        border-radius: 8px;
+        padding: 22px;
+        height: 100%;
+        color: #718096;
+    }
+
+    .coming-soon h3 {
+        font-size: 17px;
+        font-weight: 700;
+        color: #52657a;
+        margin-bottom: 8px;
+    }
+
+    .home-button {
+        display: inline-block;
+        padding: 9px 15px;
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        color: #52657a;
+        text-decoration: none;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    .home-button:hover {
+        background: #f1f5f9;
+        color: #26364a;
+    }
+</style>
+
+<div class="strategies-page">
+
+    <div class="page-heading">
+
+        <div>
+            <h2>Стратегии WMS</h2>
+            <div class="page-subtitle">
+                Управление правилами размещения, отбора и перемещения товаров.
+            </div>
+        </div>
+
+        <a href="/" class="home-button">
+            ← На главную
+        </a>
+
+    </div>
+
+    <div class="row g-3">
+
+        <div class="col-12 col-md-6 col-xl-4">
+            <div class="strategy-card">
+
+                <div class="strategy-icon">↓</div>
+
+                <h3>Putaway</h3>
+
+                <div class="strategy-description">
+                    Стратегия размещения поступивших товаров.
+                    Выбор ячеек, дозаполнение, приоритеты и временное хранение.
+                </div>
+
+                <div>
+                    <span class="strategy-status">Настраивается</span>
+                </div>
+
+                <a href="/strategies/putaway" class="strategy-button">
+                    Настроить
+                </a>
+
+            </div>
+        </div>
+
+        <div class="col-12 col-md-6 col-xl-4">
+            <div class="coming-soon">
+
+                <h3>Picking</h3>
+
+                <div class="small">
+                    Стратегия отбора товаров для выполнения заказов и отгрузки.
+                </div>
+
+                <div class="mt-3 small">
+                    Пока не настроена
+                </div>
+
+            </div>
+        </div>
+
+        <div class="col-12 col-md-6 col-xl-4">
+            <div class="coming-soon">
+
+                <h3>Replenishment</h3>
+
+                <div class="small">
+                    Стратегия пополнения рабочих и отборочных ячеек.
+                </div>
+
+                <div class="mt-3 small">
+                    Пока не настроена
+                </div>
+
+            </div>
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}

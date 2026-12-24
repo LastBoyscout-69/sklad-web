@@ -1,10 +1,10 @@
-
+```html
 {% extends "base.html" %}
 {% block content %}
 
 <style>
     .dashboard-header {
-        margin-bottom: 28px;
+        margin-bottom: 24px;
     }
 
     .dashboard-header h2 {
@@ -23,7 +23,7 @@
         border-radius: 12px;
         padding: 22px;
         height: 100%;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
     }
 
     .dashboard-stat-label {
@@ -47,7 +47,7 @@
 
     .dashboard-actions a:hover {
         transform: translateY(-2px);
-        box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
     }
 
     .dashboard-table-card {
@@ -55,23 +55,67 @@
         border: 1px solid #e9ecef;
         border-radius: 12px;
         padding: 22px;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
     }
 
     .dashboard-table-card h5 {
         font-weight: 700;
-        margin-bottom: 18px;
+        margin-bottom: 0;
     }
 
     .dashboard-table th {
         color: #6c757d;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 600;
         white-space: nowrap;
+        background: #f5f7fa;
     }
 
     .dashboard-table td {
         vertical-align: middle;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    .movement-kind {
+        display: inline-block;
+        padding: 4px 9px;
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: 700;
+    }
+
+    .movement-in {
+        color: #18794e;
+        background: #e5f5ec;
+    }
+
+    .movement-out {
+        color: #b42318;
+        background: #fdebea;
+    }
+
+    .movement-transfer {
+        color: #245b91;
+        background: #e8f1fb;
+    }
+
+    .movement-location {
+        font-weight: 600;
+        color: #315f88;
+    }
+
+    .movement-qty {
+        text-align: right;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        padding-right: 28px !important;
+    }
+
+    .movement-empty {
+        text-align: center;
+        color: #8492a3;
+        padding: 40px 15px !important;
     }
 </style>
 
@@ -83,22 +127,34 @@
 </div>
 
 <!-- Основные показатели -->
-<div class="row g-3 mb-4">
 
-    {% for label,value in [('Номенклатура',counts['items']),('Ячейки',counts['locations']),('Позиции с остатком',counts['stock_lines'])] %}
+<div class="row g-3 mb-4">
 
     <div class="col-12 col-md-4">
         <div class="dashboard-stat">
-            <div class="dashboard-stat-label">{{ label }}</div>
-            <div class="dashboard-stat-value">{{ value }}</div>
+            <div class="dashboard-stat-label">Номенклатура</div>
+            <div class="dashboard-stat-value">{{ counts['items'] }}</div>
         </div>
     </div>
 
-    {% endfor %}
+    <div class="col-12 col-md-4">
+        <div class="dashboard-stat">
+            <div class="dashboard-stat-label">Ячейки</div>
+            <div class="dashboard-stat-value">{{ counts['locations'] }}</div>
+        </div>
+    </div>
+
+    <div class="col-12 col-md-4">
+        <div class="dashboard-stat">
+            <div class="dashboard-stat-label">Позиции с остатком</div>
+            <div class="dashboard-stat-value">{{ counts['stock_lines'] }}</div>
+        </div>
+    </div>
 
 </div>
 
 <!-- Быстрые операции -->
+
 <div class="dashboard-actions row g-3 mb-4">
 
     <div class="col-12 col-md-6">
@@ -117,13 +173,14 @@
 
 </div>
 
-<!-- Последние остатки -->
+<!-- Последние операции -->
+
 <div class="dashboard-table-card">
 
-    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <h5>Последние позиции остатков</h5>
-        <a href="/stock" class="btn btn-outline-secondary btn-sm">
-            Все остатки →
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <h5>Последние операции</h5>
+        <a href="/history" class="btn btn-outline-secondary btn-sm">
+            Вся история →
         </a>
     </div>
 
@@ -133,35 +190,94 @@
 
             <thead>
                 <tr>
-                    <th>Ячейка</th>
+                    <th>Дата и время</th>
+                    <th>Операция</th>
                     <th>SKU</th>
                     <th>Наименование</th>
                     <th class="text-end">Количество</th>
+                    <th>Откуда</th>
+                    <th>Куда</th>
+                    <th>Сотрудник</th>
                 </tr>
             </thead>
 
             <tbody>
 
-            {% for s in stock_rows %}
+                {% for movement, username in movements %}
 
                 <tr>
                     <td>
-                        <span class="fw-semibold">{{ s.location.code }}</span>
+                        {{ movement.created_at.strftime('%d.%m.%Y %H:%M') }}
                     </td>
-                    <td>{{ s.item.sku }}</td>
-                    <td>{{ s.item.name }}</td>
-                    <td class="text-end fw-semibold">{{ s.qty }}</td>
+
+                    <td>
+                        {% if movement.kind == 'in' %}
+                            <span class="movement-kind movement-in">
+                                ПРИХОД
+                            </span>
+                        {% elif movement.kind == 'out' %}
+                            <span class="movement-kind movement-out">
+                                РАСХОД
+                            </span>
+                        {% elif movement.kind == 'transfer' %}
+                            <span class="movement-kind movement-transfer">
+                                ПЕРЕМЕЩЕНИЕ
+                            </span>
+                        {% else %}
+                            {{ movement.kind }}
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {{ movement.item.sku }}
+                    </td>
+
+                    <td>
+                        {{ movement.item.name }}
+                    </td>
+
+                    <td class="movement-qty">
+                        {{ movement.qty }}
+                    </td>
+
+                    <td>
+                        {% if movement.from_location %}
+                            <span class="movement-location">
+                                {{ movement.from_location.code }}
+                            </span>
+                        {% else %}
+                            —
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {% if movement.to_location %}
+                            <span class="movement-location">
+                                {{ movement.to_location.code }}
+                            </span>
+                        {% elif movement.kind == 'in' %}
+                            <span class="movement-location">
+                                {{ movement.location.code }}
+                            </span>
+                        {% else %}
+                            —
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {{ username or "Не указан" }}
+                    </td>
                 </tr>
 
-            {% else %}
+                {% else %}
 
                 <tr>
-                    <td colspan="4" class="text-center text-secondary py-4">
-                        Пока нет остатков
+                    <td colspan="8" class="movement-empty">
+                        Операций пока нет
                     </td>
                 </tr>
 
-            {% endfor %}
+                {% endfor %}
 
             </tbody>
 
@@ -172,3 +288,4 @@
 </div>
 
 {% endblock %}
+```

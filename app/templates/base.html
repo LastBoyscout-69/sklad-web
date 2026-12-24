@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="ru">
 
@@ -11,276 +10,581 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 
     <style>
-        /* ОБЩИЕ НАСТРОЙКИ */
+        :root {
+            --sidebar-width: 250px;
+            --sidebar-bg: #17283f;
+            --sidebar-hover: #263d5a;
+            --sidebar-active: #31577e;
+            --sidebar-text: #d7e1ed;
+            --main-bg: #f2f5f8;
+            --topbar-bg: #ffffff;
+            --border-color: #dce3eb;
+            --text-main: #26364a;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html,
+        body {
+            margin: 0;
+            width: 100%;
+            height: 100%;
+        }
 
         body {
-            background: #f5f7fa;
+            background: var(--main-bg);
+            color: var(--text-main);
+            font-family: "Segoe UI", Arial, sans-serif;
+            font-size: 14px;
+            overflow: hidden;
         }
 
-        .navbar-brand {
-            font-weight: 700;
+        /* ОСНОВНАЯ СТРУКТУРА */
+
+        .app-layout {
+            display: flex;
+            width: 100%;
+            height: 100vh;
+            overflow: hidden;
         }
+
+        /* ЛЕВОЕ ЗАКРЕПЛЁННОЕ МЕНЮ */
+
+        .sidebar {
+            position: sticky;
+            top: 0;
+            width: var(--sidebar-width);
+            min-width: var(--sidebar-width);
+            height: 100vh;
+            background: var(--sidebar-bg);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            flex-shrink: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+            scrollbar-width: thin;
+            scrollbar-color: #526982 var(--sidebar-bg);
+            z-index: 1000;
+        }
+
+        .sidebar-brand {
+            min-height: 70px;
+            padding: 18px 22px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            color: white;
+            text-decoration: none;
+            font-size: 18px;
+            font-weight: 700;
+            flex-shrink: 0;
+        }
+
+        .brand-icon {
+            width: 34px;
+            height: 34px;
+            border-radius: 7px;
+            background: #3c78ad;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 19px;
+        }
+
+        .sidebar-navigation {
+            padding: 20px 12px;
+            flex: 1;
+        }
+
+        .nav-section-title {
+            padding: 12px 12px 8px;
+            color: #8296ad;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+        }
+
+        .sidebar-link {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-height: 43px;
+            padding: 10px 13px;
+            margin-bottom: 4px;
+            border-radius: 6px;
+            color: var(--sidebar-text);
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 500;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+
+        .sidebar-link:hover {
+            background: var(--sidebar-hover);
+            color: #ffffff;
+        }
+
+        .sidebar-link.active {
+            background: var(--sidebar-active);
+            color: #ffffff;
+            font-weight: 700;
+            box-shadow: inset 3px 0 #72b5ed;
+        }
+
+        .nav-icon {
+            width: 20px;
+            text-align: center;
+            font-size: 16px;
+            color: #9eb8d2;
+            flex-shrink: 0;
+        }
+
+        .sidebar-link.active .nav-icon {
+            color: #ffffff;
+        }
+
+        .sidebar-footer {
+            padding: 15px 20px;
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            color: #8296ad;
+            font-size: 11px;
+            flex-shrink: 0;
+        }
+
+        /* ПРАВАЯ РАБОЧАЯ ОБЛАСТЬ */
+
+        .main-panel {
+            min-width: 0;
+            flex: 1;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            overflow-x: hidden;
+            scrollbar-width: thin;
+            scrollbar-color: #b8c5d3 #f2f5f8;
+        }
+
+        /* ВЕРХНЯЯ ПАНЕЛЬ */
+
+        .topbar {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            height: 70px;
+            min-height: 70px;
+            background: var(--topbar-bg);
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 28px;
+        }
+
+        .topbar-title {
+            font-size: 17px;
+            font-weight: 600;
+            color: #26364a;
+        }
+
+        .topbar-user {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .user-name {
+            color: #43546a;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .user-avatar {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: #e4edf6;
+            color: #31577e;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 14px;
+        }
+
+        .logout-button {
+            border: 1px solid #d5dee8;
+            background: #ffffff;
+            color: #53657a;
+            border-radius: 5px;
+            padding: 7px 13px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .logout-button:hover {
+            background: #f0f3f6;
+            color: #26364a;
+        }
+
+        /* ЦЕНТРАЛЬНОЕ СОДЕРЖИМОЕ */
+
+        .workspace {
+            flex: 1;
+            padding: 26px 28px;
+            min-width: 0;
+        }
+
+        /* ОБЩИЕ ЭЛЕМЕНТЫ СТРАНИЦ */
 
         .card {
-            border: 0;
-            box-shadow: 0 2px 12px #172b4d12;
+            border: 1px solid var(--border-color);
+            border-radius: 7px;
+            box-shadow: 0 1px 3px rgba(30, 50, 70, 0.04);
+        }
+
+        .card-header {
+            background: #ffffff;
+            border-bottom: 1px solid var(--border-color);
+            font-weight: 600;
+        }
+
+        .table {
+            color: var(--text-main);
         }
 
         .table thead th {
             white-space: nowrap;
-        }
-
-
-        /* НАСТРОЙКИ ЦВЕТОВ КНОПОК */
-
-        :root {
-            --menu-font-size: 14px;
-            --menu-padding-y: 8px;
-            --menu-padding-x: 14px;
-            --menu-border-radius: 9px;
-            --menu-border-width: 1px;
-
-            --menu-text-color: #f8f9fa;
-            --menu-border-color: rgba(255, 255, 255, 0.25);
-            --menu-background: rgba(255, 255, 255, 0.07);
-
-            --menu-hover-text: #212529;
-            --menu-hover-background: #f8f9fa;
-            --menu-hover-border: #f8f9fa;
-        }
-
-
-        /* ЕДИНЫЙ СТИЛЬ КНОПОК МЕНЮ */
-
-        .menu-button {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-
-            min-height: 40px;
-            padding: var(--menu-padding-y) var(--menu-padding-x);
-
-            font-size: var(--menu-font-size);
-            font-weight: 500;
-            text-decoration: none;
-            white-space: nowrap;
-
-            border-radius: var(--menu-border-radius);
-            border: var(--menu-border-width) solid var(--menu-border-color);
-
-            color: var(--menu-text-color);
-            background: var(--menu-background);
-
-            transition: all 0.2s ease;
-        }
-
-        .menu-button:hover {
-            color: var(--menu-hover-text);
-            background: var(--menu-hover-background);
-            border-color: var(--menu-hover-border);
-            transform: translateY(-1px);
-        }
-
-        .menu-button:active {
-            transform: translateY(0);
-        }
-
-
-        /* АКТИВНАЯ ВКЛАДКА */
-
-        .menu-button.active {
-            background: #f8f9fa;
-            color: #212529;
-            border-color: #f8f9fa;
+            background: #f5f7fa;
+            color: #53657a;
+            font-size: 12px;
             font-weight: 700;
-            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+            border-bottom: 1px solid var(--border-color);
         }
 
-
-        /* ЖЁЛТЫЕ КНОПКИ */
-
-        .menu-warning {
-            --menu-border-color: #ffc107;
-            --menu-text-color: #ffc107;
-            --menu-hover-text: #212529;
-            --menu-hover-background: #ffc107;
-            --menu-hover-border: #ffc107;
+        .table td {
+            vertical-align: middle;
         }
 
-
-        /* ГОЛУБАЯ КНОПКА */
-
-        .menu-info {
-            --menu-border-color: #0dcaf0;
-            --menu-text-color: #0dcaf0;
-            --menu-hover-text: #212529;
-            --menu-hover-background: #0dcaf0;
-            --menu-hover-border: #0dcaf0;
+        .btn {
+            border-radius: 5px;
         }
 
+        /* АДАПТАЦИЯ ДЛЯ НЕБОЛЬШИХ ЭКРАНОВ */
 
-        /* ЗЕЛЁНАЯ КНОПКА */
+        @media (max-width: 900px) {
 
-        .menu-success {
-            --menu-border-color: #198754;
-            --menu-text-color: #198754;
-            --menu-hover-text: #ffffff;
-            --menu-hover-background: #198754;
-            --menu-hover-border: #198754;
+            html,
+            body {
+                height: auto;
+                min-height: 100%;
+            }
+
+            body {
+                overflow: auto;
+            }
+
+            .app-layout {
+                display: flex;
+                flex-direction: column;
+                height: auto;
+                min-height: 100vh;
+                overflow: visible;
+            }
+
+            .sidebar {
+                position: static;
+                width: 100%;
+                min-width: 0;
+                height: auto;
+                min-height: auto;
+                max-height: none;
+                overflow: visible;
+            }
+
+            .sidebar-brand {
+                min-height: 58px;
+            }
+
+            .sidebar-navigation {
+                padding: 8px 12px;
+            }
+
+            .sidebar-link {
+                display: inline-flex;
+                margin: 3px;
+            }
+
+            .nav-section-title {
+                padding-top: 8px;
+            }
+
+            .sidebar-footer {
+                display: none;
+            }
+
+            .main-panel {
+                height: auto;
+                min-height: 0;
+                overflow: visible;
+            }
+
+            .topbar {
+                padding: 0 16px;
+            }
+
+            .workspace {
+                padding: 18px 14px;
+            }
         }
 
-        /* АКТИВНЫЕ ЦВЕТНЫЕ КНОПКИ */
+        @media (max-width: 500px) {
+            .topbar {
+                height: auto;
+                min-height: 65px;
+                gap: 10px;
+                flex-wrap: wrap;
+                padding: 12px;
+            }
 
-        .menu-warning.active {
-            background: #ffc107;
-            color: #212529;
-            border-color: #ffc107;
-        }
+            .topbar-user {
+                gap: 8px;
+            }
 
-        .menu-info.active {
-            background: #0dcaf0;
-            color: #212529;
-            border-color: #0dcaf0;
-        }
-
-        .menu-success.active {
-            background: #198754;
-            color: #ffffff;
-            border-color: #198754;
+            .user-name {
+                display: none;
+            }
         }
     </style>
 </head>
 
-
 <body>
 
-    <!-- ВЕРХНЕЕ ГЛАВНОЕ МЕНЮ -->
+    <div class="app-layout">
 
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+        {% if user %}
 
-        <div class="container-fluid">
+        <aside class="sidebar">
 
-            <!-- Название приложения -->
-            <a class="navbar-brand" href="/">
-                Складской учёт
+            <a href="/" class="sidebar-brand">
+                <span class="brand-icon">▦</span>
+                <span>Складской учёт</span>
             </a>
 
-            {% if user %}
+            <nav class="sidebar-navigation">
 
-            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <div class="nav-section-title">
+                    Основное
+                </div>
 
-                <!-- НОМЕНКЛАТУРА -->
+                <a href="/" class="sidebar-link {% if request.url.path == '/' %}active{% endif %}">
+                    <span class="nav-icon">⌂</span>
+                    Главная
+                </a>
+
                 {% if user.role == "admin" or user.can_view_items %}
-                <a class="btn menu-button {% if request.url.path == '/items' %}active{% endif %}" href="/items">
+                <a href="/items" class="sidebar-link {% if request.url.path == '/items' %}active{% endif %}">
+                    <span class="nav-icon">▤</span>
                     Номенклатура
                 </a>
                 {% endif %}
 
-
-                <!-- ИМПОРТ / ЭКСПОРТ -->
-                {% if user.can_import_items or user.can_import_locations or user.can_import_stock or user.role == "admin" %}
-                <a class="btn menu-button menu-warning {% if request.url.path == '/import-export' %}active{% endif %}" href="/import-export">
-                    Импорт / Экспорт
-                </a>
-                {% endif %}
-
-
-                <!-- ЯЧЕЙКИ -->
                 {% if user.role == "admin" or user.can_view_structure %}
-                <a class="btn menu-button {% if request.url.path == '/locations' %}active{% endif %}" href="/locations">
+                <a href="/locations" class="sidebar-link {% if request.url.path == '/locations' %}active{% endif %}">
+                    <span class="nav-icon">▦</span>
                     Ячейки
                 </a>
                 {% endif %}
 
-
-                <!-- АДРЕСА -->
                 {% if user.role == "admin" or user.can_view_addresses %}
-                <a class="btn menu-button menu-info {% if request.url.path == '/addresses' %}active{% endif %}" href="/addresses">
-                    Адреса
+                <a href="/addresses" class="sidebar-link {% if request.url.path == '/addresses' %}active{% endif %}">
+                    <span class="nav-icon">＋</span>
+                    Создание ячеек
                 </a>
                 {% endif %}
 
+                {% if user.role == "admin" or user.can_view_stock %}
+                <a href="/stock" class="sidebar-link {% if request.url.path == '/stock' %}active{% endif %}">
+                    <span class="nav-icon">▥</span>
+                    Балансы
+                </a>
+                {% endif %}
 
-                <!-- ПРИХОД -->
+                <div class="nav-section-title">
+                    Складские операции
+                </div>
+
                 {% if user.role == "admin" or user.can_receive %}
-                <a class="btn menu-button {% if request.url.path == '/operation/in' %}active{% endif %}" href="/operation/in">
+                <a href="/operation/in"
+                    class="sidebar-link {% if request.url.path == '/operation/in' %}active{% endif %}">
+                    <span class="nav-icon">↓</span>
                     Приход
                 </a>
                 {% endif %}
 
-
-                <!-- РАСХОД -->
                 {% if user.role == "admin" or user.can_ship %}
-                <a class="btn menu-button {% if request.url.path == '/operation/out' %}active{% endif %}" href="/operation/out">
+                <a href="/operation/out"
+                    class="sidebar-link {% if request.url.path == '/operation/out' %}active{% endif %}">
+                    <span class="nav-icon">↑</span>
                     Расход
                 </a>
                 {% endif %}
 
-
-                <!-- ПЕРЕМЕЩЕНИЕ -->
                 {% if user.role == "admin" or user.can_transfer %}
-                <a class="btn menu-button menu-success {% if request.url.path == '/transfer' %}active{% endif %}" href="/transfer">
+                <a href="/transfer" class="sidebar-link {% if request.url.path == '/transfer' %}active{% endif %}">
+                    <span class="nav-icon">⇄</span>
                     Перемещение
                 </a>
-                {% endif %}
 
-
-                <!-- ОСТАТКИ -->
-                {% if user.role == "admin" or user.can_view_stock %}
-                <a class="btn menu-button {% if request.url.path == '/stock' %}active{% endif %}" href="/stock">
-                    Остатки
+                <a href="/putaway" class="sidebar-link {% if request.url.path == '/putaway' %}active{% endif %}">
+                    <span class="nav-icon">▣</span>
+                    Задания на размещение
                 </a>
                 {% endif %}
 
+                <div class="nav-section-title">
+                    Документы
+                </div>
 
-                <!-- ИСТОРИЯ -->
+                {% if user.role == "admin" or user.can_receive %}
+                <a href="/receipts"
+                    class="sidebar-link {% if request.url.path.startswith('/receipts') %}active{% endif %}">
+                    <span class="nav-icon">▧</span>
+                    Документы прихода
+                </a>
+                {% endif %}
+                {% if user.role == "admin" or user.can_ship %}
+                <a href="/dispatches"
+                    class="sidebar-link {% if request.url.path.startswith('/dispatches') %}active{% endif %}">
+                    <span class="nav-icon">▧</span>
+                    Документы расхода
+                </a>
+                {% endif %}
+
+                <div class="nav-section-title">
+                    Управление
+                </div>
+
+                {% if user.can_import_items or user.can_import_locations or user.can_import_stock or user.role ==
+                "admin" %}
+                <a href="/import-export"
+                    class="sidebar-link {% if request.url.path == '/import-export' %}active{% endif %}">
+                    <span class="nav-icon">⇅</span>
+                    Импорт / Экспорт
+                </a>
+                {% endif %}
+
                 {% if user.role == "admin" or user.can_view_history %}
-                <a class="btn menu-button {% if request.url.path == '/history' %}active{% endif %}" href="/history">
-                    История
+                <a href="/history" class="sidebar-link {% if request.url.path == '/history' %}active{% endif %}">
+                    <span class="nav-icon">◷</span>
+                    История операций
                 </a>
                 {% endif %}
 
-
-                <!-- ПОЛЬЗОВАТЕЛИ -->
                 {% if user.can_manage_users or user.role == "admin" %}
-                <a class="btn menu-button menu-warning {% if request.url.path == '/users' %}active{% endif %}" href="/users">
+                <a href="/users" class="sidebar-link {% if request.url.path == '/users' %}active{% endif %}">
+                    <span class="nav-icon">♙</span>
                     Пользователи
                 </a>
                 {% endif %}
 
+                {% if user.role == "admin" %}
+                <a href="/strategies"
+                    class="sidebar-link {% if request.url.path.startswith('/strategies') %}active{% endif %}">
+                    <span class="nav-icon">⚙</span>
+                    Стратегии WMS
+                </a>
+                {% endif %}
 
-                <!-- ТЕКУЩИЙ ПОЛЬЗОВАТЕЛЬ -->
-                <span class="text-white-50 ms-2">
-                    {{ user.username }}
-                </span>
+            </nav>
 
-
-                <!-- ВЫХОД -->
-                <form method="post" action="/logout">
-                    <button class="btn btn-sm btn-warning">
-                        Выйти
-                    </button>
-                </form>
-
+            <div class="sidebar-footer">
+                Система складского учёта
             </div>
+
+        </aside>
+
+        {% endif %}
+
+        <div class="main-panel">
+
+            {% if user %}
+
+            <header class="topbar">
+
+                <div class="topbar-title">
+                    {% if request.url.path == "/" %}
+                    Главная
+                    {% elif request.url.path == "/items" %}
+                    Номенклатура
+                    {% elif request.url.path == "/locations" %}
+                    Ячейки
+                    {% elif request.url.path == "/addresses" %}
+                    Создание ячеек
+                    {% elif request.url.path == "/stock" %}
+                    Остатки
+                    {% elif request.url.path == "/operation/in" %}
+                    Приход товара
+                    {% elif request.url.path == "/operation/out" %}
+                    Расход товара
+                    {% elif request.url.path == "/transfer" %}
+                    Перемещение товара
+                    {% elif request.url.path == "/putaway" %}
+                    Задания на размещение
+                    {% elif request.url.path.startswith("/receipts") %}
+                    Документы прихода
+                    {% elif request.url.path.startswith("/dispatches") %}
+                    Документы расхода
+                    {% elif request.url.path == "/import-export" %}
+                    Импорт / Экспорт
+                    {% elif request.url.path == "/history" %}
+                    История операций
+                    {% elif request.url.path == "/users" %}
+                    Пользователи
+                    {% elif request.url.path.startswith("/strategies") %}
+                    Стратегии WMS
+                    {% else %}
+                    Складской учёт
+                    {% endif %}
+                </div>
+
+                <div class="topbar-user">
+
+                    <div class="user-avatar">
+                        {{ user.username[0]|upper }}
+                    </div>
+
+                    <span class="user-name">
+                        {{ user.username }}
+                    </span>
+
+                    <form method="post" action="/logout">
+                        <button type="submit" class="logout-button">
+                            Выйти
+                        </button>
+                    </form>
+
+                </div>
+
+            </header>
 
             {% endif %}
 
+            <main class="workspace">
+
+                {% block content %}{% endblock %}
+
+            </main>
+
         </div>
 
-    </nav>
+    </div>
 
-
-    <!-- ОСНОВНАЯ ОБЛАСТЬ -->
-
-    <main class="container-fluid p-3 p-md-4">
-
-        {% block content %}{% endblock %}
-
-    </main>
-
-
-    <!-- BOOTSTRAP JAVASCRIPT -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
 </body>

@@ -1,0 +1,88 @@
+
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+    <div>
+        <h2 class="mb-1">Документы прихода</h2>
+        <div class="text-muted">Черновики и проведённые поступления товаров</div>
+    </div>
+    <a class="btn btn-success" href="/receipts/new">Создать приход</a>
+</div>
+
+{% if request.query_params.get('deleted') %}
+<div class="alert alert-success">
+    Черновик успешно удалён.
+</div>
+{% endif %}
+
+<div class="btn-group mb-3" role="group">
+    <a class="btn btn-outline-secondary {% if not status %}active{% endif %}" href="/receipts">Все</a>
+    <a class="btn btn-outline-secondary {% if status == 'draft' %}active{% endif %}" href="/receipts?status=draft">Черновики</a>
+    <a class="btn btn-outline-secondary {% if status == 'posted' %}active{% endif %}" href="/receipts?status=posted">Проведённые</a>
+</div>
+
+<div class="card">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Номер</th>
+                    <th>Дата</th>
+                    <th>Поставщик</th>
+                    <th>Позиций</th>
+                    <th>Статус</th>
+                    <th>Автор</th>
+                    <th class="text-end">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for doc in documents %}
+                <tr>
+                    <td class="fw-semibold">{{ doc.number }}</td>
+                    <td>{{ doc.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
+                    <td>{{ doc.supplier or '—' }}</td>
+                    <td>{{ doc.lines|length }}</td>
+                    <td>
+                        {% if doc.status == 'posted' %}
+                            <span class="badge bg-success">Проведён</span>
+                        {% else %}
+                            <span class="badge bg-secondary">Черновик</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ doc.created_by_user.username if doc.created_by_user else '—' }}</td>
+                    <td class="text-end text-nowrap">
+                        <a class="btn btn-sm btn-outline-primary"
+                            href="/receipts/{{ doc.id }}">
+                            Открыть
+                        </a>
+
+                        {% if doc.status == 'posted' %}
+                        <a class="btn btn-sm btn-outline-secondary"
+                            href="/receipts/{{ doc.id }}/print">
+                            Печать
+                        </a>
+                        {% else %}
+                        <form method="post"
+                            action="/receipts/{{ doc.id }}/delete"
+                            class="d-inline"
+                            onsubmit="return confirm('Удалить черновик {{ doc.number }} вместе со всеми его позициями? Восстановить документ будет невозможно.');">
+
+                            <button type="submit" class="btn btn-sm btn-outline-danger">
+                                Удалить
+                            </button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="7" class="text-center text-muted py-4">
+                        Документов прихода пока нет.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
